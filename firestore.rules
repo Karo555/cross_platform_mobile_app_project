@@ -8,8 +8,8 @@ rules_version = '2';
 // #18: the NEW values must be valid: known location, allowed status, server
 //      time, well-formed patient ID.
 // #23: history entries only together with a transfer; never edited/deleted.
-// Still to come: the transfer transaction in the app (#22), version
-// conflicts (#35). Tests: firestore-tests/.
+// #22: a transfer without its history entry is rejected (lastEventId).
+// Still to come: version conflicts (#35). Tests: firestore-tests/.
 //
 // Anything not matched below is denied, because Firestore denies by default.
 service cloud.firestore {
@@ -61,14 +61,24 @@ service cloud.firestore {
 
     // Nurse = transfer: must change the location, may change only the fields
     // that go with it. Status, name, condition, ... are rejected.
-    function isNurseTransfer() {
+    function isNurseTransfer(patientId) {
       return hasRole('nurse')
           && changedFields().hasAny(['currentLocation'])
-          && changedFields().hasOnly(
-               ['currentLocation', 'locationUpdatedAt', 'lastUpdated', 'version'])
+          && changedFields().hasOnly(['currentLocation', 'locationUpdatedAt',
+               'lastUpdated', 'version', 'lastEventId'])
           && isKnownLocation(request.resource.data.currentLocation)
+          && hasNewHistoryEntry(patientId, request.resource.data.lastEventId)
           && isServerTime('locationUpdatedAt')
           && isServerTime('lastUpdated');
+    }
+
+    // #22: a transfer must create its history entry in the SAME write.
+    // lastEventId names that entry; it must not exist before the write
+    // (so a retry of the same transfer is refused, #34) and must exist after.
+    function hasNewHistoryEntry(patientId, eventId) {
+      return eventId is string
+          && !exists(/databases/$(database)/documents/patients/$(patientId)/history/$(eventId))
+          && existsAfter(/databases/$(database)/documents/patients/$(patientId)/history/$(eventId));
     }
 
     // Doctor = status change: must change the status, nothing else but the
@@ -108,6 +118,7 @@ service cloud.firestore {
           && entry.toLocation == after.currentLocation
           && entry.toLocation != entry.fromLocation
           && after.version == before.version + 1
+          && after.lastEventId == eventId
           // Server time and the actor from the login, never from the app (#18).
           && entry.timestamp == request.time
           && entry.updatedBy == request.auth.uid
@@ -120,7 +131,7 @@ service cloud.firestore {
       // Only updates of existing patients. Creating and deleting patients is
       // left to the seed script, so `create` and `delete` stay denied.
       allow update: if isValidPatientId(patientId)
-                    && (isNurseTransfer() || isDoctorStatusChange());
+                    && (isNurseTransfer(patientId) || isDoctorStatusChange());
 
       // #23: one entry per transfer. A nurse may only CREATE one, and only in
       // the same atomic write that transfers this patient (#22 does that
