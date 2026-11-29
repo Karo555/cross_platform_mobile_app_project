@@ -77,6 +77,5 @@ lib/firebase_options.dart
 
 # Seed script (#10): Python virtual env and service account keys (secret).
 /tools/.venv/
-/tools/*.json
 *-firebase-adminsdk-*.json
 __pycache__/

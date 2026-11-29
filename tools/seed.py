@@ -131,8 +131,11 @@ def password_for(args):
 
 def confirm_cloud():
     """Writing to the real project must be a deliberate choice."""
-    answer = input(f"This writes to the REAL project '{PROJECT_ID}'. "
-                   f"Type the project ID to continue: ")
+    try:
+        answer = input(f"This writes to the REAL project '{PROJECT_ID}'. "
+                       f"Type the project ID to continue: ")
+    except (EOFError, KeyboardInterrupt):  # no terminal (CI) or Ctrl+C
+        answer = ""
     if answer.strip() != PROJECT_ID:
         sys.exit("Cancelled. Nothing was written.")
 
@@ -164,6 +167,9 @@ def seed_patients(db, reset):
         }
         ref = db.collection("patients").document(patient_id)
         if reset:
+            # Old test transfers would otherwise still show on the history
+            # screen for a patient who is back at the seed location.
+            db.recursive_delete(ref.collection("history"))
             ref.set(data)
             created += 1
         else:
@@ -182,7 +188,10 @@ def seed_accounts(db, password):
     for account in ACCOUNTS:
         try:
             user = auth.get_user_by_email(account["email"])
-            state = "exists"
+            # Keep password and name in sync with this file and SEED_PASSWORD.
+            auth.update_user(user.uid, password=password,
+                             display_name=account["name"])
+            state = "updated"
         except auth.UserNotFoundError:
             user = auth.create_user(email=account["email"], password=password,
                                     display_name=account["name"])
@@ -204,10 +213,11 @@ def seed_accounts(db, password):
 
 def main():
     args = parse_args()
-    if args.cloud:
-        confirm_cloud()
+    # All checks first, so the confirmation is the last step before writing.
     password = password_for(args)
     connect(args)
+    if args.cloud:
+        confirm_cloud()
 
     from firebase_admin import firestore
     db = firestore.client()

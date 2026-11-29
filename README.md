@@ -109,9 +109,17 @@ One-time setup (Python 3.10+):
 
 ```bash
 python -m venv tools/.venv
-tools/.venv/Scripts/activate        # Windows; macOS: source tools/.venv/bin/activate
-pip install -r tools/requirements.txt
+pip install -r tools/requirements.txt   # after activating, see below
 ```
+
+Activate the venv first, depending on your shell:
+
+| Shell | Command |
+|---|---|
+| PowerShell | `tools\.venv\Scripts\Activate.ps1` |
+| cmd | `tools\.venv\Scripts\activate` |
+| Git Bash | `source tools/.venv/Scripts/activate` |
+| macOS / Linux | `source tools/.venv/bin/activate` |
 
 With the emulators running (`firebase emulators:start`):
 
