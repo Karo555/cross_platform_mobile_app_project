@@ -27,9 +27,9 @@
 //
 // Not part of CI, because it needs a device and running emulators.
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:patient_tracker/features/patients/screens/history_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_details_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_list_screen.dart';
