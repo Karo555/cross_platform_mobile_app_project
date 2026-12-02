@@ -41,11 +41,23 @@ We use [`go_router`](https://pub.dev/packages/go_router), maintained by the Flut
 
 ## Development
 
+### Run the app locally
+
+Debug builds talk to the local Firebase emulators. `flutter run` does not start them, so use two terminals. Do the [Firebase setup](#firebase-setup-4) once first.
+
+1. Terminal 1, keep it running: `firebase emulators:start --only auth,firestore`
+2. Terminal 2: `flutter pub get`, then `flutter devices` to find the device ID.
+3. Terminal 2: `flutter run -d <device-id>` with the `EMULATOR_HOST` for that device, from the table in [Point the app at the emulators](#point-the-app-at-the-emulators). A bare `flutter run` uses `10.0.2.2`, which only works from an Android emulator.
+
+`--dart-define` values are fixed at build time, so restart the app after changing one; hot reload keeps the old value. In VS Code, `.vscode/launch.json` has a ready-made configuration for each target.
+
+The Auth emulator starts empty and the app has no sign-up screen. To create a test account, run the end-to-end tests once with the same `EMULATOR_HOST` as the app (see [End-to-end tests](#end-to-end-tests)). They create `e2e-nurse@test.local` with password `test1234` and the `nurse` role. These exist only in the local emulator. An account you create yourself in the Emulator UI also needs a `role` custom claim (`nurse` or `doctor`), or it stops at the "no access" screen.
+
+### Checks
+
 ```bash
-flutter pub get        # install packages
 flutter analyze        # must report no issues (CI fails otherwise)
 flutter test           # must pass (CI runs this too)
-flutter run            # run on a connected device or emulator
 ```
 
 The lint rules in `analysis_options.yaml` are stricter than the Flutter defaults, for example `unawaited_futures` and `strict-casts`. The project-specific ones have a comment saying why. Even "info" findings fail `flutter analyze`, so run it before every push.
@@ -56,10 +68,10 @@ The lint rules in `analysis_options.yaml` are stricter than the Flutter defaults
 
 ```bash
 firebase emulators:start --only auth
-flutter test integration_test --dart-define=EMULATOR_HOST=localhost
+flutter test integration_test --dart-define=EMULATOR_HOST=YOUR_EMULATOR_HOST
 ```
 
-Use the same `EMULATOR_HOST` as for `flutter run` (see the table under "Point the app at the emulators").
+Replace `YOUR_EMULATOR_HOST` with the same value as for `flutter run` (see the table under [Point the app at the emulators](#point-the-app-at-the-emulators)).
 
 ## Firebase setup (#4)
 
@@ -78,16 +90,29 @@ On Windows, if PowerShell says running scripts is disabled, use `firebase.cmd` i
 `lib/firebase_options.dart`, `android/app/google-services.json` and `ios/Runner/GoogleService-Info.plist` are gitignored. Generate them once:
 
 ```bash
-flutterfire configure --project=patient-tracker-cpma --platforms=android,ios --android-package-name=com.cpma.patient_tracker --ios-bundle-id=com.cpma.patientTracker --yes
+flutterfire configure --project=patient-tracker-cpma --platforms=android,ios,web --android-package-name=com.cpma.patient_tracker --ios-bundle-id=com.cpma.patientTracker --yes
 ```
+
+If your copy of `lib/firebase_options.dart` was generated before web support was added (#68), run the command again. Otherwise the app throws `UnsupportedError` in the browser.
 
 The iOS plist is only written on a Mac. CI uses the fake `lib/firebase_options.example.dart` instead (see `.github/workflows/ci.yml`).
 
 ### Run the emulators
 ```bash
-firebase emulators:start
+firebase emulators:start --only auth,firestore
 ```
-Auth `9099`, Firestore `8080`, Functions `5001`, Emulator UI at http://localhost:4000. Rules come from `firestore.rules`.
+Auth `9099`, Firestore `8080`, Emulator UI at http://localhost:4000. Rules come from `firestore.rules`. Run `firebase emulators:start` without `--only` if you also need the Functions emulator (`5001`).
+
+### Security-rules tests
+`firestore-tests/` checks `firestore.rules` against the Firestore emulator: each test acts as a nurse, a doctor, a user without a role, or someone not signed in, and checks that Firestore allows or rejects the request. Run them before every PR that touches the rules:
+
+```bash
+cd firestore-tests
+npm install
+npm run test:emulator
+```
+
+`test:emulator` starts the Firestore emulator, runs the tests and stops it again, so no other emulator may be using port 8080. The `PERMISSION_DENIED` lines in the output are expected: they are the rejections the tests check for.
 
 ### Point the app at the emulators
 Debug builds use the emulators automatically (`lib/data/firebase/firebase_setup.dart`). Tell the app where your PC is:
@@ -97,6 +122,53 @@ Debug builds use the emulators automatically (`lib/data/firebase/firebase_setup.
 | Android emulator | `flutter run` (default host `10.0.2.2`) |
 | Android phone over USB | `adb reverse tcp:9099 tcp:9099` and `adb reverse tcp:8080 tcp:8080`, then `flutter run --dart-define=EMULATOR_HOST=localhost` |
 | Phone over Wi-Fi | `flutter run --dart-define=EMULATOR_HOST=<your PC's IP>` (firewall must allow ports 8080/9099) |
-| iOS simulator | `flutter run --dart-define=EMULATOR_HOST=localhost` |
+| iOS simulator | `flutter run --dart-define=EMULATOR_HOST=localhost`. The flag is required: the simulator cannot reach `10.0.2.2` |
+| Web (Chrome) | `flutter run -d chrome --dart-define=EMULATOR_HOST=localhost`. The flag is required, because the browser cannot reach `10.0.2.2`. Without Chrome, use `-d web-server --web-port 8000` and open http://localhost:8000 in any browser |
 
-Add `--dart-define=USE_EMULATOR=false` to use the real Firebase project from a debug build.
+Add `-d <device-id>` when more than one device is connected. A phone over Wi-Fi must be on the same network as the PC.
+
+If the login screen says **"No connection. Check your network and try again."**:
+1. Check that `firebase emulators:start --only auth,firestore` is still running.
+2. Check that `EMULATOR_HOST` matches the device, as in the table above.
+3. Over Wi-Fi, check that the firewall lets the phone reach ports `9099` and `8080` on the PC.
+
+Add `--dart-define=USE_EMULATOR=false` only to use the real Firebase project on purpose. It needs a network connection and a real account in the project.
+
+## Test data: seed script (#10)
+
+`tools/seed.py` fills the emulators with **synthetic** data: 7 locations, 15 patients (`HPT-000001` to `HPT-000015`) and 5 test accounts. It is the only place where roles are assigned (as the `role` custom claim on the account).
+
+One-time setup (Python 3.10+):
+
+```bash
+python -m venv tools/.venv
+pip install -r tools/requirements.txt   # after activating, see below
+```
+
+Activate the venv first, depending on your shell:
+
+| Shell | Command |
+|---|---|
+| PowerShell | `tools\.venv\Scripts\Activate.ps1` |
+| cmd | `tools\.venv\Scripts\activate` |
+| Git Bash | `source tools/.venv/Scripts/activate` |
+| macOS / Linux | `source tools/.venv/bin/activate` |
+
+With the emulators running (`firebase emulators:start`):
+
+```bash
+python tools/seed.py            # safe to run again: nothing is duplicated
+python tools/seed.py --reset    # also put every patient back to its seed values
+```
+
+Test accounts (emulator only, password `test1234`):
+
+| Email | Role |
+|---|---|
+| `nurse1@test.local`, `nurse2@test.local` | nurse |
+| `doctor1@test.local`, `doctor2@test.local` | doctor |
+| `norole1@test.local` | none (should see "No access") |
+
+The emulator forgets everything when it stops, so run the script again after each restart.
+
+`--cloud` seeds the real project. Only Akash runs it: it needs a service account key in `GOOGLE_APPLICATION_CREDENTIALS` (never commit the key file), a `SEED_PASSWORD` of at least 12 characters, and you type the project ID to confirm.
