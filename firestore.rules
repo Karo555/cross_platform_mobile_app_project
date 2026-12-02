@@ -5,8 +5,10 @@ rules_version = '2';
 // #12: only signed-in staff can read.
 // #17: the role matrix decides WHICH patient fields each role may change
 //      (docs/permissions.md). Nothing else can be written by any client.
-// Still to come: valid values (#18), atomic transfer + history entry (#22),
-// immutable history (#23), version conflicts (#35). Tests: firestore-tests/.
+// #18: the NEW values must be valid: known location, allowed status, server
+//      time, well-formed patient ID.
+// Still to come: atomic transfer + history entry (#22), immutable history
+// (#23), version conflicts (#35). Tests: firestore-tests/.
 //
 // Anything not matched below is denied, because Firestore denies by default.
 service cloud.firestore {
@@ -29,13 +31,44 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
 
+    // --- #18 value checks -------------------------------------------------
+
+    // Placeholder format until #8 decides it: "HPT-" + 6 capital letters or
+    // digits, like the seed data. Change only this line when #8 is done.
+    function isValidPatientId(id) {
+      return id is string && id.matches('^HPT-[A-Z0-9]{6}$');
+    }
+
+    // A location is valid only if a locations/{id} document exists for it.
+    // #22 reuses this for the history entry's toLocation.
+    function isKnownLocation(id) {
+      return id is string
+          && exists(/databases/$(database)/documents/locations/$(id));
+    }
+
+    function isValidStatus(value) {
+      return value in ['Admitted', 'In Treatment', 'Ready for Discharge', 'Discharged'];
+    }
+
+    // The app must send serverTimestamp(); that arrives here as request.time.
+    // A time typed in by the client (or a missing field, which keeps the old
+    // value) does not match and is rejected.
+    function isServerTime(field) {
+      return request.resource.data[field] == request.time;
+    }
+
+    // --- #17 role matrix (+ #18 values) -----------------------------------
+
     // Nurse = transfer: must change the location, may change only the fields
     // that go with it. Status, name, condition, ... are rejected.
     function isNurseTransfer() {
       return hasRole('nurse')
           && changedFields().hasAny(['currentLocation'])
           && changedFields().hasOnly(
-               ['currentLocation', 'locationUpdatedAt', 'lastUpdated', 'version']);
+               ['currentLocation', 'locationUpdatedAt', 'lastUpdated', 'version'])
+          && isKnownLocation(request.resource.data.currentLocation)
+          && isServerTime('locationUpdatedAt')
+          && isServerTime('lastUpdated');
     }
 
     // Doctor = status change: must change the status, nothing else but the
@@ -43,7 +76,9 @@ service cloud.firestore {
     function isDoctorStatusChange() {
       return hasRole('doctor')
           && changedFields().hasAny(['status'])
-          && changedFields().hasOnly(['status', 'lastUpdated', 'version']);
+          && changedFields().hasOnly(['status', 'lastUpdated', 'version'])
+          && isValidStatus(request.resource.data.status)
+          && isServerTime('lastUpdated');
     }
 
     match /patients/{patientId} {
@@ -51,7 +86,8 @@ service cloud.firestore {
 
       // Only updates of existing patients. Creating and deleting patients is
       // left to the seed script, so `create` and `delete` stay denied.
-      allow update: if isNurseTransfer() || isDoctorStatusChange();
+      allow update: if isValidPatientId(patientId)
+                    && (isNurseTransfer() || isDoctorStatusChange());
 
       // Read-only for now. #22 lets a nurse ADD an entry, only together with
       // the transfer; #23 keeps it un-editable. Edit/delete: never.

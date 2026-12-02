@@ -55,6 +55,8 @@ beforeEach(async () => {
       currentLocation: 'ward-a', status: 'Admitted', version: 1,
     });
     await setDoc(doc(db, history), { fromLocation: 'er', toLocation: 'ward-a' });
+    // Transfers must go to a known location since #18.
+    await setDoc(doc(db, 'locations/icu'), { name: 'ICU' });
   });
 });
 
