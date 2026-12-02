@@ -102,12 +102,9 @@ describe('criterion 3: no client can write the role', () => {
   });
 });
 
-describe('no writes yet (they come in #17, #22, #23)', () => {
+// Patient updates are allowed per role since #17: see permissions.test.js.
+describe('history and locations stay read-only', () => {
   for (const [who, db] of [['nurse', nurse], ['doctor', doctor]]) {
-    test(`${who} cannot update a patient`, async () => {
-      await assertFails(updateDoc(doc(db(), patient), { currentLocation: 'er' }));
-    });
-
     test(`${who} cannot edit history`, async () => {
       await assertFails(updateDoc(doc(db(), history), { toLocation: 'er' }));
     });
