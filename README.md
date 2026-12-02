@@ -78,8 +78,10 @@ On Windows, if PowerShell says running scripts is disabled, use `firebase.cmd` i
 `lib/firebase_options.dart`, `android/app/google-services.json` and `ios/Runner/GoogleService-Info.plist` are gitignored. Generate them once:
 
 ```bash
-flutterfire configure --project=patient-tracker-cpma --platforms=android,ios --android-package-name=com.cpma.patient_tracker --ios-bundle-id=com.cpma.patientTracker --yes
+flutterfire configure --project=patient-tracker-cpma --platforms=android,ios,web --android-package-name=com.cpma.patient_tracker --ios-bundle-id=com.cpma.patientTracker --yes
 ```
+
+If your copy of `lib/firebase_options.dart` was generated before web support was added (#68), run the command again. Otherwise the app throws `UnsupportedError` in the browser.
 
 The iOS plist is only written on a Mac. CI uses the fake `lib/firebase_options.example.dart` instead (see `.github/workflows/ci.yml`).
 
@@ -88,6 +90,17 @@ The iOS plist is only written on a Mac. CI uses the fake `lib/firebase_options.e
 firebase emulators:start
 ```
 Auth `9099`, Firestore `8080`, Functions `5001`, Emulator UI at http://localhost:4000. Rules come from `firestore.rules`.
+
+### Security-rules tests
+`firestore-tests/` checks `firestore.rules` against the Firestore emulator: each test acts as a nurse, a doctor, a user without a role, or someone not signed in, and checks that Firestore allows or rejects the request. Run them before every PR that touches the rules:
+
+```bash
+cd firestore-tests
+npm install
+npm run test:emulator
+```
+
+`test:emulator` starts the Firestore emulator, runs the tests and stops it again, so no other emulator may be using port 8080. The `PERMISSION_DENIED` lines in the output are expected: they are the rejections the tests check for.
 
 ### Point the app at the emulators
 Debug builds use the emulators automatically (`lib/data/firebase/firebase_setup.dart`). Tell the app where your PC is:
@@ -98,5 +111,45 @@ Debug builds use the emulators automatically (`lib/data/firebase/firebase_setup.
 | Android phone over USB | `adb reverse tcp:9099 tcp:9099` and `adb reverse tcp:8080 tcp:8080`, then `flutter run --dart-define=EMULATOR_HOST=localhost` |
 | Phone over Wi-Fi | `flutter run --dart-define=EMULATOR_HOST=<your PC's IP>` (firewall must allow ports 8080/9099) |
 | iOS simulator | `flutter run --dart-define=EMULATOR_HOST=localhost` |
+| Web (Chrome) | `flutter run -d chrome --dart-define=EMULATOR_HOST=localhost`. The flag is required, because the browser cannot reach `10.0.2.2`. Without Chrome, use `-d web-server --web-port 8000` and open http://localhost:8000 in any browser |
 
 Add `--dart-define=USE_EMULATOR=false` to use the real Firebase project from a debug build.
+
+## Test data: seed script (#10)
+
+`tools/seed.py` fills the emulators with **synthetic** data: 7 locations, 15 patients (`HPT-000001` to `HPT-000015`) and 5 test accounts. It is the only place where roles are assigned (as the `role` custom claim on the account).
+
+One-time setup (Python 3.10+):
+
+```bash
+python -m venv tools/.venv
+pip install -r tools/requirements.txt   # after activating, see below
+```
+
+Activate the venv first, depending on your shell:
+
+| Shell | Command |
+|---|---|
+| PowerShell | `tools\.venv\Scripts\Activate.ps1` |
+| cmd | `tools\.venv\Scripts\activate` |
+| Git Bash | `source tools/.venv/Scripts/activate` |
+| macOS / Linux | `source tools/.venv/bin/activate` |
+
+With the emulators running (`firebase emulators:start`):
+
+```bash
+python tools/seed.py            # safe to run again: nothing is duplicated
+python tools/seed.py --reset    # also put every patient back to its seed values
+```
+
+Test accounts (emulator only, password `test1234`):
+
+| Email | Role |
+|---|---|
+| `nurse1@test.local`, `nurse2@test.local` | nurse |
+| `doctor1@test.local`, `doctor2@test.local` | doctor |
+| `norole1@test.local` | none (should see "No access") |
+
+The emulator forgets everything when it stops, so run the script again after each restart.
+
+`--cloud` seeds the real project. Only Akash runs it: it needs a service account key in `GOOGLE_APPLICATION_CREDENTIALS` (never commit the key file), a `SEED_PASSWORD` of at least 12 characters, and you type the project ID to confirm.

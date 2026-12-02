@@ -80,7 +80,7 @@ The document ID is the Firebase Auth `uid`. Written by the seed script (#10). Cl
 |---|---|---|---|
 | `displayName` | string | yes | Name shown in the movement history |
 | `email` | string | yes | Sign-in email |
-| `role` | string | yes | `nurse` or `doctor`. Copy of the custom claim, for reference only. |
+| `role` | string | no | `nurse` or `doctor`. Copy of the custom claim, for reference only. Missing for accounts without a role (e.g. `norole1@test.local`), so code must not assume it is there. |
 
 **The source of truth for the role is the `role` custom claim on the ID token.** The app (`UserRole.fromClaim`) and the rules (`request.auth.token.role`) both read the claim. Any other value counts as no role and gets no access.
 
