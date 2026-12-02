@@ -1,12 +1,73 @@
 rules_version = '2';
 
-// Starting point from #4: every read and write is rejected.
-// The real rules (unauthenticated access, the role matrix, validation)
-// are added in #12, #17 and #18, each with tests in #20.
+// Security rules (#12). Collections and fields: docs/schema.md.
+//
+// #12: only signed-in staff can read.
+// #17: the role matrix decides WHICH patient fields each role may change
+//      (docs/permissions.md). Nothing else can be written by any client.
+// Still to come: valid values (#18), atomic transfer + history entry (#22),
+// immutable history (#23), version conflicts (#35). Tests: firestore-tests/.
+//
+// Anything not matched below is denied, because Firestore denies by default.
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if false;
+
+    // Staff = signed in AND the ID token carries a known role. The role is the
+    // `role` custom claim, set only by the trusted seed script (#10). Any other
+    // value (missing, 'admin', 'Nurse', ...) counts as no role.
+    function isStaff() {
+      return request.auth != null
+          && request.auth.token.role in ['nurse', 'doctor'];
+    }
+
+    function hasRole(role) {
+      return request.auth != null && request.auth.token.role == role;
+    }
+
+    // The patient fields this write changes, compared with the stored doc.
+    function changedFields() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // Nurse = transfer: must change the location, may change only the fields
+    // that go with it. Status, name, condition, ... are rejected.
+    function isNurseTransfer() {
+      return hasRole('nurse')
+          && changedFields().hasAny(['currentLocation'])
+          && changedFields().hasOnly(
+               ['currentLocation', 'locationUpdatedAt', 'lastUpdated', 'version']);
+    }
+
+    // Doctor = status change: must change the status, nothing else but the
+    // bookkeeping fields. The location is rejected.
+    function isDoctorStatusChange() {
+      return hasRole('doctor')
+          && changedFields().hasAny(['status'])
+          && changedFields().hasOnly(['status', 'lastUpdated', 'version']);
+    }
+
+    match /patients/{patientId} {
+      allow read: if isStaff();
+
+      // Only updates of existing patients. Creating and deleting patients is
+      // left to the seed script, so `create` and `delete` stay denied.
+      allow update: if isNurseTransfer() || isDoctorStatusChange();
+
+      // Read-only for now. #22 lets a nurse ADD an entry, only together with
+      // the transfer; #23 keeps it un-editable. Edit/delete: never.
+      match /history/{eventId} {
+        allow read: if isStaff();
+      }
+    }
+
+    match /locations/{locationId} {
+      allow read: if isStaff();
+    }
+
+    // Each user may read only their own profile. Nobody may write it, so no
+    // client can set or change a role (also not their own).
+    match /users/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
     }
   }
 }

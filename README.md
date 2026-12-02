@@ -103,6 +103,17 @@ firebase emulators:start --only auth,firestore
 ```
 Auth `9099`, Firestore `8080`, Emulator UI at http://localhost:4000. Rules come from `firestore.rules`. Run `firebase emulators:start` without `--only` if you also need the Functions emulator (`5001`).
 
+### Security-rules tests
+`firestore-tests/` checks `firestore.rules` against the Firestore emulator: each test acts as a nurse, a doctor, a user without a role, or someone not signed in, and checks that Firestore allows or rejects the request. Run them before every PR that touches the rules:
+
+```bash
+cd firestore-tests
+npm install
+npm run test:emulator
+```
+
+`test:emulator` starts the Firestore emulator, runs the tests and stops it again, so no other emulator may be using port 8080. The `PERMISSION_DENIED` lines in the output are expected: they are the rejections the tests check for.
+
 ### Point the app at the emulators
 Debug builds use the emulators automatically (`lib/data/firebase/firebase_setup.dart`). Tell the app where your PC is:
 
@@ -122,3 +133,42 @@ If the login screen says **"No connection. Check your network and try again."**:
 3. Over Wi-Fi, check that the firewall lets the phone reach ports `9099` and `8080` on the PC.
 
 Add `--dart-define=USE_EMULATOR=false` only to use the real Firebase project on purpose. It needs a network connection and a real account in the project.
+
+## Test data: seed script (#10)
+
+`tools/seed.py` fills the emulators with **synthetic** data: 7 locations, 15 patients (`HPT-000001` to `HPT-000015`) and 5 test accounts. It is the only place where roles are assigned (as the `role` custom claim on the account).
+
+One-time setup (Python 3.10+):
+
+```bash
+python -m venv tools/.venv
+pip install -r tools/requirements.txt   # after activating, see below
+```
+
+Activate the venv first, depending on your shell:
+
+| Shell | Command |
+|---|---|
+| PowerShell | `tools\.venv\Scripts\Activate.ps1` |
+| cmd | `tools\.venv\Scripts\activate` |
+| Git Bash | `source tools/.venv/Scripts/activate` |
+| macOS / Linux | `source tools/.venv/bin/activate` |
+
+With the emulators running (`firebase emulators:start`):
+
+```bash
+python tools/seed.py            # safe to run again: nothing is duplicated
+python tools/seed.py --reset    # also put every patient back to its seed values
+```
+
+Test accounts (emulator only, password `test1234`):
+
+| Email | Role |
+|---|---|
+| `nurse1@test.local`, `nurse2@test.local` | nurse |
+| `doctor1@test.local`, `doctor2@test.local` | doctor |
+| `norole1@test.local` | none (should see "No access") |
+
+The emulator forgets everything when it stops, so run the script again after each restart.
+
+`--cloud` seeds the real project. Only Akash runs it: it needs a service account key in `GOOGLE_APPLICATION_CREDENTIALS` (never commit the key file), a `SEED_PASSWORD` of at least 12 characters, and you type the project ID to confirm.
