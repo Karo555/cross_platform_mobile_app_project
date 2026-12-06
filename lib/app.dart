@@ -14,6 +14,7 @@ import 'features/patients/screens/history_screen.dart';
 import 'features/patients/screens/patient_details_screen.dart';
 import 'features/patients/screens/patient_list_screen.dart';
 import 'features/patients/screens/transfer_screen.dart';
+import 'features/scan/screens/scanner_screen.dart';
 
 const _homeRoute = '/';
 const _loadingRoute = '/loading';
@@ -67,6 +68,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: _homeRoute,
         builder: (context, state) => const PatientListScreen(),
+      ),
+      GoRoute(
+        path: '/scan',
+        builder: (context, state) => const ScannerScreen(),
       ),
       GoRoute(
         path: '/patients/:patientId',
