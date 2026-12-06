@@ -1,8 +1,9 @@
 import 'dart:async';
 
+import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-enum _PatientAction { qr, nfc, id, add }
+enum _PatientAction { scan, nfc, id, add }
 
 /// Opens a bottom sheet with options to scan a QR code, scan an NFC tag,
 /// or enter a patient ID manually, then navigates to the matching patient.
@@ -15,12 +16,8 @@ Future<void> showPatientActionSheet(BuildContext context) async {
   if (action == null || !context.mounted) return;
 
   switch (action) {
-    case _PatientAction.qr:
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('QR scanning is not available yet.')),
-        );
+    case _PatientAction.scan:
+      unawaited(context.push('/scan'));
     case _PatientAction.nfc:
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -66,7 +63,7 @@ class _PatientActionSheet extends StatelessWidget {
               leading: const Icon(Icons.qr_code_scanner),
               title: const Text('Scan QR code'),
               subtitle: const Text('Scan a patient wristband or chart'),
-              onTap: () => Navigator.of(context).pop(_PatientAction.qr),
+              onTap: () => Navigator.of(context).pop(_PatientAction.scan),
             ),
             ListTile(
               leading: const Icon(Icons.nfc),

@@ -11,6 +11,7 @@ import 'package:patient_tracker/data/repositories/auth_repository.dart';
 import 'package:patient_tracker/data/repositories/patient_repository.dart';
 import 'package:patient_tracker/features/patients/screens/patient_details_screen.dart';
 import 'package:patient_tracker/features/patients/widgets/patient_tile.dart';
+import 'package:patient_tracker/features/scan/screens/scanner_screen.dart';
 
 import '../../support/fake_auth_repository.dart';
 import '../../support/fake_patient_repository.dart';
@@ -253,5 +254,22 @@ void main() {
     expect(find.text('Enter patient ID'), findsOneWidget);
     expect(find.text('Add a new patient'), findsOneWidget);
     expect(find.text('Fill admission form'), findsOneWidget);
+  });
+
+  testWidgets('tapping "Scan QR code" opens the scanner', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await _pumpApp(tester, FakePatientRepository(patients: [testPatient()]));
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Scan QR code'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(ScannerScreen), findsOneWidget);
   });
 }
