@@ -6,6 +6,7 @@ import '../../../core/widgets/state_views.dart';
 import '../../../data/repositories/auth_repository.dart';
 import '../../../data/repositories/patient_repository.dart';
 import '../providers.dart';
+import '../widgets/patient_action_sheet.dart';
 import '../widgets/patient_tile.dart';
 
 /// The start screen: every patient with their status and last recorded
@@ -27,6 +28,11 @@ class PatientListScreen extends ConsumerWidget {
         ],
       ),
       body: SafeArea(child: _buildBody(context, ref)),
+      floatingActionButton: FloatingActionButton(
+        tooltip: 'Find or scan patient',
+        onPressed: () => showPatientActionSheet(context),
+        child: const Icon(Icons.add),
+      ),
     );
   }
 

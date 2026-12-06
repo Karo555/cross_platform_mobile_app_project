@@ -234,4 +234,24 @@ void main() {
 
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('tapping action button opens scan/find bottom sheet', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await _pumpApp(tester, FakePatientRepository(patients: [testPatient()]));
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Find or scan patient'), findsOneWidget);
+    expect(find.text('Scan QR code'), findsOneWidget);
+    expect(find.text('Scan NFC tag'), findsOneWidget);
+    expect(find.text('Enter patient ID'), findsOneWidget);
+    expect(find.text('Add a new patient'), findsOneWidget);
+    expect(find.text('Fill admission form'), findsOneWidget);
+  });
 }
