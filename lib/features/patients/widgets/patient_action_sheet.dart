@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
-enum _PatientAction { scan, nfc, id, add }
+enum _PatientAction { scan, nfc, add }
 
 /// Opens a bottom sheet with options to scan a QR code, scan an NFC tag,
-/// or enter a patient ID manually, then navigates to the matching patient.
+/// or add a new patient.
 Future<void> showPatientActionSheet(BuildContext context) async {
   final action = await showModalBottomSheet<_PatientAction>(
     context: context,
@@ -24,12 +24,6 @@ Future<void> showPatientActionSheet(BuildContext context) async {
         ..showSnackBar(
           const SnackBar(content: Text('NFC scanning is not available yet.')),
         );
-    case _PatientAction.id:
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('Manual search is not available yet.')),
-        );
     case _PatientAction.add:
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -46,7 +40,7 @@ class _PatientActionSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.only(bottom: 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -70,12 +64,6 @@ class _PatientActionSheet extends StatelessWidget {
               title: const Text('Scan NFC tag'),
               subtitle: const Text('Hold device near an NFC wristband'),
               onTap: () => Navigator.of(context).pop(_PatientAction.nfc),
-            ),
-            ListTile(
-              leading: const Icon(Icons.badge_outlined),
-              title: const Text('Enter patient ID'),
-              subtitle: const Text('Look up a patient by ID'),
-              onTap: () => Navigator.of(context).pop(_PatientAction.id),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
