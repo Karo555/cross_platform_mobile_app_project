@@ -10,32 +10,37 @@ class StatusBadge extends StatelessWidget {
 
   final PatientStatus status;
 
+  /// Returns the `(icon, background, foreground)` styling for [status].
+  static (IconData, Color, Color) styleFor(
+    ColorScheme colors,
+    PatientStatus status,
+  ) => switch (status) {
+    PatientStatus.admitted => (
+      Icons.login,
+      colors.secondaryContainer,
+      colors.onSecondaryContainer,
+    ),
+    PatientStatus.inTreatment => (
+      Icons.healing_outlined,
+      colors.primaryContainer,
+      colors.onPrimaryContainer,
+    ),
+    PatientStatus.readyForDischarge => (
+      Icons.task_alt,
+      colors.tertiaryContainer,
+      colors.onTertiaryContainer,
+    ),
+    PatientStatus.discharged => (
+      Icons.logout,
+      colors.surfaceContainerHighest,
+      colors.onSurfaceVariant,
+    ),
+  };
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final (icon, background, foreground) = switch (status) {
-      PatientStatus.admitted => (
-        Icons.login,
-        colors.secondaryContainer,
-        colors.onSecondaryContainer,
-      ),
-      PatientStatus.inTreatment => (
-        Icons.healing_outlined,
-        colors.primaryContainer,
-        colors.onPrimaryContainer,
-      ),
-      PatientStatus.readyForDischarge => (
-        Icons.task_alt,
-        colors.tertiaryContainer,
-        colors.onTertiaryContainer,
-      ),
-      PatientStatus.discharged => (
-        Icons.logout,
-        colors.surfaceContainerHighest,
-        colors.onSurfaceVariant,
-      ),
-    };
+    final (icon, background, foreground) = styleFor(theme.colorScheme, status);
 
     return DecoratedBox(
       decoration: BoxDecoration(
