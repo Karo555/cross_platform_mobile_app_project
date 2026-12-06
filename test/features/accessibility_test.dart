@@ -505,7 +505,7 @@ void main() {
 
       final topInset = tester.view.padding.top / tester.view.devicePixelRatio;
       expect(
-        tester.getRect(find.text('Patients')).top,
+        tester.getRect(find.byType(TextField)).top,
         greaterThanOrEqualTo(topInset),
         reason: 'the app bar title runs under the notch',
       );
