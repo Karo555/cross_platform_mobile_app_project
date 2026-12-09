@@ -41,7 +41,6 @@ service cloud.firestore {
     }
 
     // A location is valid only if a locations/{id} document exists for it.
-    // #22 reuses this for the history entry's toLocation.
     function isKnownLocation(id) {
       return id is string
           && exists(/databases/$(database)/documents/locations/$(id));

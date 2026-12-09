@@ -39,8 +39,6 @@ Even with the right role and the right fields, the write is rejected if a value 
 
 The ID format is a placeholder (`HPT-` + 6 capital letters or digits) until #8 decides it. Only `isValidPatientId` has to change then.
 
-The history entry's `toLocation` and `updatedBy == request.auth.uid` are checked when #22 allows writing history; `isKnownLocation` is ready for it.
-
 ## Movement history (#23)
 
 `patients/{id}/history/{eventId}` entries are a permanent record:
