@@ -166,6 +166,17 @@ describe('#22: a transfer needs its history entry', () => {
       fields: { fromLocation: 'icu', toLocation: 'ward-a' },
     }));
   });
+
+  // Karolina's case from the #76 review: one move, two entries in the
+  // same batch. History can't be deleted, so a duplicate would be permanent.
+  test('one transfer writing two history entries is rejected', async () => {
+    const db = nurse();
+    const batch = writeBatch(db);
+    batch.update(doc(db, patient), { lastEventId: 'event-a', ...patientUpdate() });
+    batch.set(doc(db, `${patient}/history/event-a`), entry('event-a'));
+    batch.set(doc(db, `${patient}/history/event-b`), entry('event-b'));
+    await assertFails(batch.commit());
+  });
 });
 
 describe('nobody can edit or delete history', () => {

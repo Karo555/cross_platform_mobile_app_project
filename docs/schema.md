@@ -34,6 +34,7 @@ The document ID equals `patientId`. Its format is defined in #8. It is opaque an
 | `lastUpdated` | Timestamp | yes | Last change of any kind |
 | `locationUpdatedAt` | Timestamp | yes | Last change of `currentLocation`. A status change does not touch it. |
 | `version` | int | yes | Starts at 1. Goes up by 1 on every transfer and status change (#35). |
+| `lastEventId` | string | no | `eventId` of the latest transfer. Missing until the first one. The rules use it to make a transfer write exactly one history entry (#22). |
 
 ### Status values
 
@@ -93,6 +94,7 @@ The document ID is the Firebase Auth `uid`. Written by the seed script (#10). Cl
 | `status` | unchanged | new status |
 | `lastUpdated` | server time | server time |
 | `version` | + 1 | + 1 |
+| `lastEventId` | new `eventId` | unchanged |
 | New `history` document | yes, in the same atomic write | no |
 
 ### Order of checks in a transfer

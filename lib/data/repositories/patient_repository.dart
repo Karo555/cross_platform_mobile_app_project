@@ -76,7 +76,10 @@ const _useFirestoreData = bool.fromEnvironment('USE_FIRESTORE_DATA');
 /// Tests override this provider.
 final patientRepositoryProvider = Provider<PatientRepository>(
   (ref) => _useFirestoreData
-      ? FirestorePatientRepository(FirebaseFirestore.instance)
+      ? FirestorePatientRepository(
+          FirebaseFirestore.instance,
+          currentUid: () => ref.read(authStateProvider).value?.uid,
+        )
       : DemoPatientRepository(
           // Who made a transfer, for the history. Firestore takes it from
           // the signed-in user's token instead.

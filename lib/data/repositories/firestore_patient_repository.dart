@@ -19,9 +19,13 @@ import 'patient_repository.dart';
 /// snapshots never carry a server timestamp that is still pending, so every
 /// timestamp field can be read as required.
 class FirestorePatientRepository implements PatientRepository {
-  FirestorePatientRepository(this._db);
+  FirestorePatientRepository(this._db, {required this._currentUid});
 
   final FirebaseFirestore _db;
+
+  /// The signed-in user's ID, or null. A transfer records it as `updatedBy`;
+  /// the rules check it against the auth token, so it cannot be faked.
+  final String? Function() _currentUid;
 
   CollectionReference<Map<String, dynamic>> get _patients =>
       _db.collection('patients');
@@ -102,17 +106,80 @@ class FirestorePatientRepository implements PatientRepository {
     });
   }
 
-  /// Not implemented yet: the transfer write is #22, which also decides
-  /// between a client transaction and a callable Cloud Function.
+  /// One client transaction, not a Cloud Function (#22): the Spark plan
+  /// cannot deploy functions, and the security rules already check every
+  /// field of the write (`hasNewHistoryEntry`, `isValidHistoryEntry`).
+  ///
+  /// The rules accept the patient update only if the history entry named by
+  /// `lastEventId` is created in the same write, and the entry only if it
+  /// matches the patient before and after. So either both are written or
+  /// neither is.
   @override
   Future<void> transferPatient({
     required String patientId,
     required String toLocation,
     required String eventId,
     required int expectedVersion,
-  }) => Future.error(
-    UnimplementedError('Transfers on Firestore are added in #22'),
-  );
+  }) {
+    final uid = _currentUid();
+    if (uid == null) {
+      return Future.error(StateError('Sign in before moving a patient'));
+    }
+    final patientRef = _patients.doc(patientId);
+    final entryRef = patientRef.collection('history').doc(eventId);
+    final userRef = _db.collection('users').doc(uid);
+
+    return _db.runTransaction((transaction) async {
+      // A transaction must do all its reads before its writes.
+      // Order of checks from docs/schema.md:
+      // 1. This eventId was already written: a retry of a transfer that went
+      //    through, so report success and write nothing (#34).
+      final entry = await transaction.get(entryRef);
+      if (entry.exists) return;
+
+      final patient = await transaction.get(patientRef);
+      if (!patient.exists) throw StateError('No patient with ID $patientId');
+      final version = patient.data()?['version'];
+      if (version is! int) {
+        throw FormatException('Patient $patientId has no valid version');
+      }
+      // 2. Someone changed the patient after the nurse confirmed (#35).
+      if (version != expectedVersion) throw const TransferConflict();
+
+      // Read inside the transaction, not taken from the screen: this is
+      // where the patient really is right now.
+      final fromLocation = patient.data()?['currentLocation'];
+      if (fromLocation is! String) {
+        throw FormatException('Patient $patientId has no valid location');
+      }
+      // The rules require updatedByName to equal users/{uid}.displayName.
+      final displayName = (await transaction.get(userRef))
+          .data()?['displayName'];
+      if (displayName is! String) {
+        throw StateError('No users/$uid document with a displayName');
+      }
+
+      // 3. Both writes. Timestamps come from the server, the actor from the
+      //    signed-in user; the rules reject anything else.
+      transaction
+        ..update(patientRef, {
+          'currentLocation': toLocation,
+          'locationUpdatedAt': FieldValue.serverTimestamp(),
+          'lastUpdated': FieldValue.serverTimestamp(),
+          'version': version + 1,
+          'lastEventId': eventId,
+        })
+        ..set(entryRef, {
+          'eventId': eventId,
+          'patientId': patientId,
+          'fromLocation': fromLocation,
+          'toLocation': toLocation,
+          'timestamp': FieldValue.serverTimestamp(),
+          'updatedBy': uid,
+          'updatedByName': displayName,
+        });
+    });
+  }
 }
 
 /// Reads a `patients/{patientId}` document. Throws [FormatException] if a

@@ -50,7 +50,10 @@ void main() {
 
   setUp(() {
     db = FakeFirebaseFirestore();
-    repository = FirestorePatientRepository(db);
+    repository = FirestorePatientRepository(
+      db,
+      currentUid: () => 'nurse-uid-1',
+    );
   });
 
   DocumentReference<Map<String, dynamic>> patientRef([
@@ -205,16 +208,110 @@ void main() {
     });
   });
 
-  test('transferPatient is left to #22', () {
-    expect(
-      repository.transferPatient(
-        patientId: 'HPT-TEST01',
-        toLocation: 'er',
-        eventId: 'e1',
-        expectedVersion: 1,
-      ),
-      throwsUnimplementedError,
+  group('transferPatient (#22)', () {
+    setUp(() async {
+      await patientRef().set(_patientDoc(version: 3));
+      await db.doc('users/nurse-uid-1').set({
+        'displayName': 'Test Nurse',
+        'role': 'nurse',
+      });
+    });
+
+    Future<void> transfer({
+      String to = 'icu',
+      String eventId = 'event-1',
+      int expectedVersion = 3,
+    }) => repository.transferPatient(
+      patientId: 'HPT-TEST01',
+      toLocation: to,
+      eventId: eventId,
+      expectedVersion: expectedVersion,
     );
+
+    Future<Map<String, dynamic>?> entry(String eventId) async =>
+        (await patientRef().collection('history').doc(eventId).get()).data();
+
+    Future<List<String>> historyIds() async =>
+        (await patientRef().collection('history').get()).docs
+            .map((d) => d.id)
+            .toList();
+
+    test('moves the patient and writes one history entry', () async {
+      await transfer();
+
+      final patient = (await patientRef().get()).data()!;
+      expect(patient['currentLocation'], 'icu');
+      expect(patient['version'], 4);
+      expect(patient['lastEventId'], 'event-1');
+      expect(patient['locationUpdatedAt'], isNot(Timestamp.fromDate(_movedAt)));
+      // A transfer never touches the status (docs/schema.md).
+      expect(patient['status'], 'In Treatment');
+
+      final written = (await entry('event-1'))!;
+      expect(written['eventId'], 'event-1');
+      expect(written['patientId'], 'HPT-TEST01');
+      expect(written['fromLocation'], 'ward-a');
+      expect(written['toLocation'], 'icu');
+      expect(written['timestamp'], isA<Timestamp>());
+      expect(written['updatedBy'], 'nurse-uid-1');
+      expect(written['updatedByName'], 'Test Nurse');
+    });
+
+    test('a retry with the same eventId succeeds and writes nothing', () async {
+      await transfer();
+      // The first response was lost, so the app retries. The patient is
+      // now version 4, but that must not look like a conflict (#34).
+      await transfer();
+
+      expect((await patientRef().get()).data()!['version'], 4);
+      expect(await historyIds(), ['event-1']);
+    });
+
+    test(
+      'a stale version throws TransferConflict and writes nothing',
+      () async {
+        await expectLater(
+          transfer(expectedVersion: 2),
+          throwsA(isA<TransferConflict>()),
+        );
+        expect((await patientRef().get()).data()!['currentLocation'], 'ward-a');
+        expect(await historyIds(), isEmpty);
+      },
+    );
+
+    test('fromLocation is read from the patient, not the app', () async {
+      await transfer();
+      await transfer(to: 'er', eventId: 'event-2', expectedVersion: 4);
+
+      expect((await entry('event-2'))!['fromLocation'], 'icu');
+    });
+
+    test('fails when nobody is signed in', () async {
+      final signedOut = FirestorePatientRepository(db, currentUid: () => null);
+      await expectLater(
+        signedOut.transferPatient(
+          patientId: 'HPT-TEST01',
+          toLocation: 'icu',
+          eventId: 'event-1',
+          expectedVersion: 3,
+        ),
+        throwsStateError,
+      );
+      expect(await historyIds(), isEmpty);
+    });
+
+    test('fails for an unknown patient and writes nothing', () async {
+      await expectLater(
+        repository.transferPatient(
+          patientId: 'HPT-NOPE',
+          toLocation: 'icu',
+          eventId: 'event-1',
+          expectedVersion: 1,
+        ),
+        throwsStateError,
+      );
+      expect((await patientRef('HPT-NOPE').get()).exists, isFalse);
+    });
   });
 
   test('patientProvider passes on Firestore changes as they happen', () async {
