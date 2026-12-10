@@ -64,14 +64,16 @@ The lint rules in `analysis_options.yaml` are stricter than the Flutter defaults
 
 ### End-to-end tests
 
-`integration_test/` runs the real app against the Auth emulator on a simulator or phone. It creates its own test accounts. CI does not run it, because it needs a device.
+`integration_test/` runs the real app against the emulators on a simulator or phone. It creates its own test accounts, and patient data comes from the in-app demo repository, so there is nothing to seed.
 
 ```bash
-firebase emulators:start --only auth
+firebase emulators:start --only auth,firestore
 flutter test integration_test --dart-define=EMULATOR_HOST=YOUR_EMULATOR_HOST
 ```
 
 Replace `YOUR_EMULATOR_HOST` with the same value as for `flutter run` (see the table under [Point the app at the emulators](#point-the-app-at-the-emulators)).
+
+CI runs these on an Android emulator in the `integration-test` job (#38). iOS needs a macOS runner and a signing identity (#5), so run iOS by hand and record the result in `docs/test-results.md`.
 
 ## Firebase setup (#4)
 
