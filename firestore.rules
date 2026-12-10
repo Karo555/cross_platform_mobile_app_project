@@ -66,10 +66,11 @@ service cloud.firestore {
           && changedFields().hasAny(['currentLocation'])
           && changedFields().hasOnly(['currentLocation', 'locationUpdatedAt',
                'lastUpdated', 'version', 'lastEventId'])
-          && isKnownLocation(request.resource.data.currentLocation)
-          && hasNewHistoryEntry(patientId, request.resource.data.lastEventId)
           && isServerTime('locationUpdatedAt')
-          && isServerTime('lastUpdated');
+          && isServerTime('lastUpdated')
+          // Last, because these read other documents (billed lookups).
+          && isKnownLocation(request.resource.data.currentLocation)
+          && hasNewHistoryEntry(patientId, request.resource.data.lastEventId);
     }
 
     // #22: a transfer must create its history entry in the SAME write.

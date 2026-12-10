@@ -267,6 +267,15 @@ void main() {
       expect(await historyIds(), ['event-1']);
     });
 
+    test('the same eventId for another destination fails', () async {
+      await transfer();
+
+      await expectLater(transfer(to: 'er'), throwsStateError);
+
+      expect((await patientRef().get()).data()!['currentLocation'], 'icu');
+      expect(await historyIds(), ['event-1']);
+    });
+
     test(
       'a stale version throws TransferConflict and writes nothing',
       () async {

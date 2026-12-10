@@ -67,9 +67,8 @@ class TransferConflict implements Exception {
 /// Set `--dart-define=USE_FIRESTORE_DATA=true` to read patients from
 /// Firestore (the emulator in debug builds) instead of the demo data.
 ///
-/// Off by default until the security rules (#12) let staff read and the
-/// seed script (#10) fills the emulator. Transfers on Firestore come with
-/// #22. Once all three are in, make Firestore the only option and delete
+/// Off by default, because CI's end-to-end tests do not seed the emulator
+/// yet. Once they do, make Firestore the only option and delete
 /// [DemoPatientRepository].
 const _useFirestoreData = bool.fromEnvironment('USE_FIRESTORE_DATA');
 

@@ -108,7 +108,7 @@ class FirestorePatientRepository implements PatientRepository {
 
   /// One client transaction, not a Cloud Function (#22): the Spark plan
   /// cannot deploy functions, and the security rules already check every
-  /// field of the write (`hasNewHistoryEntry`, `isValidHistoryEntry`).
+  /// field of the write (`hasNewHistoryEntry`, `isTransferEntry`).
   ///
   /// The rules accept the patient update only if the history entry named by
   /// `lastEventId` is created in the same write, and the entry only if it
@@ -135,7 +135,14 @@ class FirestorePatientRepository implements PatientRepository {
       // 1. This eventId was already written: a retry of a transfer that went
       //    through, so report success and write nothing (#34).
       final entry = await transaction.get(entryRef);
-      if (entry.exists) return;
+      if (entry.exists) {
+        // The same eventId for another destination is not a retry. Success
+        // here would tell the nurse the patient moved when they did not.
+        if (entry.data()?['toLocation'] != toLocation) {
+          throw StateError('Event $eventId was already used for another move');
+        }
+        return;
+      }
 
       final patient = await transaction.get(patientRef);
       if (!patient.exists) throw StateError('No patient with ID $patientId');

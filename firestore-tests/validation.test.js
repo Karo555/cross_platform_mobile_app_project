@@ -68,7 +68,12 @@ describe('location must exist in locations', () => {
   }
 
   test('a non-string location is rejected', async () => {
-    await assertFails(nurseTransfer(nurse(), patient, { update: { currentLocation: 42 } }));
+    // `to` sets both the patient and the history entry, so they agree and only
+    // the location itself is wrong. locations/42 exists, so the string check
+    // is the only thing left to reject the number 42.
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'locations/42'), { name: 'Forty-two' }));
+    await assertFails(nurseTransfer(nurse(), patient, { to: 42 }));
   });
 });
 

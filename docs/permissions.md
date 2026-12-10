@@ -21,7 +21,7 @@ A patient update is compared with the stored document. `request.resource.data.di
 
 | Role | Must change | May change only |
 |---|---|---|
-| Nurse | `currentLocation` | `currentLocation`, `locationUpdatedAt`, `lastUpdated`, `version` |
+| Nurse | `currentLocation` | `currentLocation`, `locationUpdatedAt`, `lastUpdated`, `version`, `lastEventId` |
 | Doctor | `status` | `status`, `lastUpdated`, `version` |
 
 Any other field in the write (name, age, condition, status for a nurse, location for a doctor, ...) means the whole write is rejected.
@@ -44,15 +44,15 @@ The ID format is a placeholder (`HPT-` + 6 capital letters or digits) until #8 d
 `patients/{id}/history/{eventId}` entries are a permanent record:
 
 - **Create:** only a nurse, and only in the same atomic write that transfers that patient. The rules compare the patient before (`get`) and after (`getAfter`) the write: `fromLocation` must be where the patient was, `toLocation` where they go, and the version must go up by exactly one. An entry on its own is rejected.
+- **Required:** a transfer without its entry is rejected too (#22). The patient's `lastEventId` must name an entry that did not exist before the write and exists after it, and only that entry is accepted. So one transfer makes exactly one entry.
 - **Honest fields:** exactly the 7 schema fields, `eventId` = document ID, `timestamp` = server time, `updatedBy` = the signed-in uid, `updatedByName` = their `users/{uid}.displayName`.
 - **Update / delete:** never, for anyone. Not even inside a transfer (writing to an existing `eventId` counts as an update).
 
-The app side (the transaction that writes both) is #22.
+The app side (the transaction that writes both) is `FirestorePatientRepository.transferPatient` (#22).
 
 ## Not covered here (later issues)
 
 - `version` must be exactly the old version + 1: #35
-- The transfer transaction in the app: #22
 
 ## Tests
 
