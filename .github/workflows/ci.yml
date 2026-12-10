@@ -10,8 +10,10 @@ env:
   FIREBASE_PROJECT: patient-tracker-cpma
 
 jobs:
+  # Do not add `name:` to this job: the protect-main ruleset requires a status
+  # check with the context `analyze-and-test`, which is this job's id. A
+  # display name replaces the context and the required check never reports.
   analyze-and-test:
-    name: Analyze, unit and widget tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +33,6 @@ jobs:
   # macOS runner and a signing identity (#5), so that platform stays a manual
   # run recorded in docs/test-results.md.
   integration-test:
-    name: Integration tests (Android emulator)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
