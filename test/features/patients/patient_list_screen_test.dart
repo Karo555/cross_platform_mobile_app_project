@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -430,7 +431,22 @@ void main() {
     expect(find.text('Test Patient 03'), findsOneWidget);
   });
 
-  testWidgets('tapping Scan NFC tag shows unavailable notice', (tester) async {
+  testWidgets('Scan NFC tag tile is disabled when NFC is not supported', (
+    tester,
+  ) async {
+    const nfcChannel = MethodChannel('flutter_nfc_kit/method');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(nfcChannel, (call) async {
+          if (call.method == 'getNFCAvailability') {
+            return 'not_supported';
+          }
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nfcChannel, null);
+    });
+
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -440,9 +456,12 @@ void main() {
     await tester.tap(find.byType(FloatingActionButton));
     await tester.pumpAndSettle();
 
+    expect(find.text('Your device does not support NFC.'), findsOneWidget);
+
     await tester.tap(find.text('Scan NFC tag'));
     await tester.pumpAndSettle();
 
-    expect(find.text('NFC scanning is not available yet.'), findsOneWidget);
+    // Tile is disabled, so the bottom sheet stays open.
+    expect(find.text('Find or scan patient'), findsOneWidget);
   });
 }
