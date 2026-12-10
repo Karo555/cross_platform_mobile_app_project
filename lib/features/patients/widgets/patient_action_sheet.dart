@@ -1,7 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter_nfc_kit/flutter_nfc_kit.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../scan/nfc_worker.dart';
 
 enum _PatientAction { scan, nfc, add }
 
@@ -19,11 +22,7 @@ Future<void> showPatientActionSheet(BuildContext context) async {
     case _PatientAction.scan:
       unawaited(context.push('/scan'));
     case _PatientAction.nfc:
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('NFC scanning is not available yet.')),
-        );
+      await const NfcWorker().scanNfc(context);
     case _PatientAction.add:
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -33,8 +32,33 @@ Future<void> showPatientActionSheet(BuildContext context) async {
   }
 }
 
-class _PatientActionSheet extends StatelessWidget {
+class _PatientActionSheet extends StatefulWidget {
   const _PatientActionSheet();
+
+  @override
+  State<_PatientActionSheet> createState() => _PatientActionSheetState();
+}
+
+class _PatientActionSheetState extends State<_PatientActionSheet> {
+  var nfcStatus = NFCAvailability.not_supported;
+  var nfcStatusMessage = 'Checking NFC availability...';
+
+  @override
+  void initState() {
+    super.initState();
+    FlutterNfcKit.nfcAvailability.then((status) {
+      setState(() {
+        nfcStatus = status;
+      });
+      if (status == NFCAvailability.not_supported) {
+        nfcStatusMessage = 'Your device does not support NFC.';
+      } else if (status == NFCAvailability.disabled) {
+        nfcStatusMessage = 'NFC is disabled. Enable in settings to scan.';
+      } else {
+        nfcStatusMessage = 'Hold device near an NFC wristband';
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -62,7 +86,8 @@ class _PatientActionSheet extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.nfc),
               title: const Text('Scan NFC tag'),
-              subtitle: const Text('Hold device near an NFC wristband'),
+              subtitle: Text(nfcStatusMessage),
+              enabled: nfcStatus != NFCAvailability.not_supported,
               onTap: () => Navigator.of(context).pop(_PatientAction.nfc),
             ),
             Padding(
