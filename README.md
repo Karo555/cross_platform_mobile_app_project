@@ -81,7 +81,7 @@ Firebase project: `patient-tracker-cpma` (Spark plan). During development the ap
 
 ### One-time install
 1. [Node.js](https://nodejs.org) (LTS), then `npm install -g firebase-tools`
-2. Java JDK 21 (the Firestore emulator needs it): `java -version` must work
+2. Java JDK 25 or above (the Firestore emulator needs it, and firebase-tools rejects anything below 21): `java -version` must work
 3. `firebase login` (ask Akash to add you to the project)
 4. FlutterFire CLI: `dart pub global activate flutterfire_cli`
 5. `cd functions` then `npm install`

@@ -37,10 +37,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # firebase-tools rejects anything below 21 and asks for 25 or above.
       - uses: actions/setup-java@v4
         with:
-          distribution: zulu
-          java-version: '17'
+          distribution: temurin
+          java-version: '25'
 
       - uses: subosito/flutter-action@v2
         with:
