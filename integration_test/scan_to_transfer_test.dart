@@ -49,7 +49,7 @@ void main() {
 
   setUpAll(() async {
     await initEmulators();
-    await createAccount(e2eNurse, role: 'nurse');
+    await createAccount(e2eNurse, role: 'nurse', displayName: 'E2E Nurse');
     await FirebaseAuth.instance.signOut();
   });
 
