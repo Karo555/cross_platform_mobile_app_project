@@ -130,7 +130,11 @@ void main() {
 
     // In flight: nothing can be pressed, and the dialog cannot be closed.
     expect(repository.changeStatusCalls, [
-      (patientId: 'HPT-TEST01', status: PatientStatus.readyForDischarge),
+      (
+        patientId: 'HPT-TEST01',
+        status: PatientStatus.readyForDischarge,
+        expectedVersion: 1,
+      ),
     ]);
     expect(_inDialog(find.bySemanticsLabel('Saving')), findsOneWidget);
     expect(
@@ -202,6 +206,31 @@ void main() {
     expect(_dialog, findsNothing);
     expect(find.text('Status changed to Admitted.'), findsOneWidget);
     expect(repository.patients.single.status, PatientStatus.admitted);
+  });
+
+  testWidgets('a conflict says why and offers a refresh, not a retry', (
+    tester,
+  ) async {
+    final repository = FakePatientRepository(patients: [testPatient()])
+      ..writeError = const PatientConflict();
+    await _openDialog(tester, repository);
+
+    await _pick(tester, PatientStatus.discharged);
+    await tester.tap(find.text('Confirm'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.textContaining('changed by someone else in the meantime'),
+      findsOneWidget,
+    );
+    expect(find.text('Confirm'), findsNothing);
+    expect(repository.patients.single.status, PatientStatus.inTreatment);
+
+    await tester.tap(find.text('Refresh'));
+    await tester.pumpAndSettle();
+    expect(_dialog, findsNothing);
+    expect(find.textContaining('Status changed'), findsNothing);
+    expect(find.text('Change status'), findsOneWidget); // the record again
   });
 
   testWidgets('offline, the change cannot be confirmed', (tester) async {

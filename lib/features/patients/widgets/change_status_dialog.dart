@@ -5,6 +5,7 @@ import '../../../core/connectivity.dart';
 import '../../../core/widgets/inline_notice.dart';
 import '../../../data/models/patient.dart';
 import '../../../data/repositories/patient_repository.dart';
+import '../providers.dart';
 
 /// Lets a doctor pick a new status for [patient] and confirm it (#19).
 ///
@@ -36,32 +37,52 @@ class ChangeStatusDialog extends ConsumerStatefulWidget {
   ConsumerState<ChangeStatusDialog> createState() => _ChangeStatusDialogState();
 }
 
+enum _Failure { retryable, conflict }
+
 class _ChangeStatusDialogState extends ConsumerState<ChangeStatusDialog> {
   PatientStatus? _selected;
   bool _saving = false;
-  bool _failed = false;
+  _Failure? _failure;
 
   PatientStatus get _current => widget.patient.status;
 
   Future<void> _confirm(PatientStatus status) async {
     setState(() {
       _saving = true;
-      _failed = false;
+      _failure = null;
     });
     try {
       await ref
           .read(patientRepositoryProvider)
-          .changeStatus(widget.patient.patientId, status);
+          .changeStatus(
+            widget.patient.patientId,
+            status,
+            // The version the doctor is looking at, not the latest one: if
+            // someone else changed the patient meanwhile, this must fail.
+            expectedVersion: widget.patient.version,
+          );
+    } on PatientConflict {
+      _fail(_Failure.conflict);
+      return;
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          _saving = false;
-          _failed = true;
-        });
-      }
+      _fail(_Failure.retryable);
       return;
     }
     if (mounted) Navigator.of(context).pop(status);
+  }
+
+  void _fail(_Failure failure) {
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _failure = failure;
+    });
+  }
+
+  /// After a conflict: closes the dialog and loads the patient again (#35).
+  void _refresh() {
+    ref.invalidate(patientProvider(widget.patient.patientId));
+    Navigator.of(context).pop();
   }
 
   @override
@@ -69,6 +90,7 @@ class _ChangeStatusDialogState extends ConsumerState<ChangeStatusDialog> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final offline = ref.watch(isOnlineProvider).value == false;
+    final conflict = _failure == _Failure.conflict;
     final selected = _selected;
     final canConfirm =
         selected != null && selected != _current && !_saving && !offline;
@@ -94,10 +116,10 @@ class _ChangeStatusDialogState extends ConsumerState<ChangeStatusDialog> {
             RadioGroup<PatientStatus>(
               groupValue: selected ?? _current,
               onChanged: (status) {
-                if (_saving || status == null) return;
+                if (_saving || conflict || status == null) return;
                 setState(() {
                   _selected = status;
-                  _failed = false;
+                  _failure = null;
                 });
               },
               child: Column(
@@ -105,7 +127,7 @@ class _ChangeStatusDialogState extends ConsumerState<ChangeStatusDialog> {
                   for (final status in PatientStatus.values)
                     RadioListTile<PatientStatus>(
                       value: status,
-                      enabled: !_saving,
+                      enabled: !_saving && !conflict,
                       contentPadding: EdgeInsets.zero,
                       title: Text(status.value),
                       subtitle: status == _current
@@ -139,11 +161,17 @@ class _ChangeStatusDialogState extends ConsumerState<ChangeStatusDialog> {
                 text: 'You are offline. Connect to change the status.',
                 color: colors.onSurfaceVariant,
               ),
-            ] else if (_failed) ...[
+            ] else if (_failure != null) ...[
               const SizedBox(height: 12),
               InlineNotice(
                 icon: Icons.error_outline,
-                text: 'The status was not changed. Try again.',
+                text: conflict
+                    // Retrying cannot help: the status shown here may be out
+                    // of date.
+                    ? 'This patient was changed by someone else in the '
+                          'meantime, so the status was not changed. Refresh '
+                          'to see the latest record.'
+                    : 'The status was not changed. Try again.',
                 color: colors.error,
                 liveRegion: true,
               ),
@@ -155,19 +183,22 @@ class _ChangeStatusDialogState extends ConsumerState<ChangeStatusDialog> {
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
             child: const Text('Cancel'),
           ),
-          FilledButton(
-            onPressed: canConfirm ? () => _confirm(selected) : null,
-            child: _saving
-                ? SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      semanticsLabel: 'Saving',
-                      color: colors.onSurface,
-                    ),
-                  )
-                : const Text('Confirm'),
-          ),
+          if (conflict)
+            FilledButton(onPressed: _refresh, child: const Text('Refresh'))
+          else
+            FilledButton(
+              onPressed: canConfirm ? () => _confirm(selected) : null,
+              child: _saving
+                  ? SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        semanticsLabel: 'Saving',
+                        color: colors.onSurface,
+                      ),
+                    )
+                  : const Text('Confirm'),
+            ),
         ],
       ),
     );

@@ -215,9 +215,11 @@ void main() {
     expect(ids, hasLength(2));
   });
 
-  testWidgets('a conflict says why and offers no retry', (tester) async {
+  testWidgets('a conflict says why and offers a refresh, not a retry', (
+    tester,
+  ) async {
     final repository = FakePatientRepository(patients: [testPatient()])
-      ..writeError = const TransferConflict();
+      ..writeError = const PatientConflict();
     await _start(tester, repository);
     await _chooseDestination(tester, 'Radiology');
 
@@ -230,7 +232,7 @@ void main() {
     );
     expect(_inDialog(find.text('Transfer')), findsNothing);
 
-    await tester.tap(find.text('Close'));
+    await tester.tap(find.text('Refresh'));
     await tester.pumpAndSettle();
     expect(_dialog, findsNothing);
     expect(find.byType(TransferScreen), findsOneWidget);

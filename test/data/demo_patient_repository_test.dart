@@ -40,7 +40,11 @@ void main() {
         (s) => s != before.status,
       );
 
-      await repository.changeStatus(before.patientId, newStatus);
+      await repository.changeStatus(
+        before.patientId,
+        newStatus,
+        expectedVersion: before.version,
+      );
       final after = await repository.watchPatient(before.patientId).first;
 
       expect(after!.status, newStatus);
@@ -57,7 +61,11 @@ void main() {
         (p) => p.status != PatientStatus.discharged,
       );
 
-      await repository.changeStatus(before.patientId, PatientStatus.discharged);
+      await repository.changeStatus(
+        before.patientId,
+        PatientStatus.discharged,
+        expectedVersion: before.version,
+      );
       final after = await repository.watchPatient(before.patientId).first;
 
       expect(after!.status, PatientStatus.discharged);
@@ -74,15 +82,42 @@ void main() {
           .toList();
       await Future<void>.delayed(Duration.zero); // let the listener start
 
-      await repository.changeStatus(id, PatientStatus.discharged);
+      await repository.changeStatus(
+        id,
+        PatientStatus.discharged,
+        expectedVersion: 1,
+      );
 
       expect((await statuses).last, PatientStatus.discharged);
     });
 
+    test(
+      'a stale version throws PatientConflict and changes nothing',
+      () async {
+        final repository = DemoPatientRepository(writeDelay: Duration.zero);
+        final before = (await repository.watchPatients().first).first;
+
+        await expectLater(
+          repository.changeStatus(
+            before.patientId,
+            PatientStatus.discharged,
+            expectedVersion: before.version - 1,
+          ),
+          throwsA(isA<PatientConflict>()),
+        );
+        final after = await repository.watchPatient(before.patientId).first;
+        expect(after!.status, before.status);
+      },
+    );
+
     test('an unknown patient throws', () {
       final repository = DemoPatientRepository(writeDelay: Duration.zero);
       expect(
-        repository.changeStatus('HPT-NOPE', PatientStatus.admitted),
+        repository.changeStatus(
+          'HPT-NOPE',
+          PatientStatus.admitted,
+          expectedVersion: 1,
+        ),
         throwsStateError,
       );
     });
@@ -145,7 +180,7 @@ void main() {
             eventId: 'event-1',
             expectedVersion: before.version - 1,
           ),
-          throwsA(isA<TransferConflict>()),
+          throwsA(isA<PatientConflict>()),
         );
 
         final after = await repository.watchPatient(before.patientId).first;
@@ -249,7 +284,7 @@ void main() {
           eventId: 'event-1',
           expectedVersion: patient.version + 5,
         ),
-        throwsA(isA<TransferConflict>()),
+        throwsA(isA<PatientConflict>()),
       );
 
       final after = await repository.watchHistory(patient.patientId).first;
