@@ -5,14 +5,21 @@ on:
   push:
     branches: [main]
 
+env:
+  FLUTTER_VERSION: 3.50.1
+  FIREBASE_PROJECT: patient-tracker-cpma
+
 jobs:
+  # Do not add `name:` to this job: the protect-main ruleset requires a status
+  # check with the context `analyze-and-test`, which is this job's id. A
+  # display name replaces the context and the required check never reports.
   analyze-and-test:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 3.50.1
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
       # firebase_options.dart is gitignored (#4); use the fake placeholder.
@@ -20,3 +27,80 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
+
+  # The end-to-end tests (#25, #38). They need a device and the Firebase
+  # emulators, so they cannot run in the job above. Android only: iOS needs a
+  # macOS runner and a signing identity (#5), so that platform stays a manual
+  # run recorded in docs/test-results.md.
+  integration-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # firebase-tools rejects anything below 21 and asks for 25 or above.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --global firebase-tools
+
+      # Both are gitignored (#4). The placeholders are enough for the
+      # emulators, which do not check credentials.
+      - name: Use the placeholder Firebase config
+        run: |
+          cp -n lib/firebase_options.example.dart lib/firebase_options.dart
+          cp -n android/app/google-services.example.json \
+                android/app/google-services.json
+
+      - run: flutter pub get
+
+      # Without KVM the Android emulator falls back to software rendering and
+      # is too slow to finish inside the timeout.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The emulators run on the runner; the app reaches them on 10.0.2.2,
+      # which is the host as seen from inside the Android emulator. They bind
+      # to 0.0.0.0 in firebase.json, so that address resolves.
+      #
+      # Patient data comes from the in-app demo repository, so nothing needs
+      # seeding: the only emulator the test writes to is Auth, where it
+      # creates its own nurse account. That changes when USE_FIRESTORE_DATA
+      # becomes the default (#22), and then this job has to run tools/seed.py.
+      - name: Run the end-to-end tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          ram-size: 4096M
+          disable-animations: true
+          script: >-
+            firebase emulators:exec
+            --only auth,firestore
+            --project ${{ env.FIREBASE_PROJECT }}
+            "flutter test integration_test --dart-define=EMULATOR_HOST=10.0.2.2"
+
+      - name: Upload the emulator log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firebase-emulator-log
+          path: firebase-debug.log
+          if-no-files-found: ignore
