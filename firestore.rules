@@ -9,7 +9,8 @@ rules_version = '2';
 //      time, well-formed patient ID.
 // #23: history entries only together with a transfer; never edited/deleted.
 // #22: a transfer without its history entry is rejected (lastEventId).
-// Still to come: version conflicts (#35). Tests: firestore-tests/.
+// #35: every change raises the version by exactly one (docs/concurrency.md).
+// Tests: firestore-tests/.
 //
 // Anything not matched below is denied, because Firestore denies by default.
 service cloud.firestore {
@@ -57,6 +58,13 @@ service cloud.firestore {
       return request.resource.data[field] == request.time;
     }
 
+    // #35: the version counts the changes, so a write based on an old copy of
+    // the patient carries the wrong number and is rejected. Without this, a
+    // client could also set any version and make old screens look current.
+    function raisesVersionByOne() {
+      return request.resource.data.version == resource.data.version + 1;
+    }
+
     // --- #17 role matrix (+ #18 values) -----------------------------------
 
     // Nurse = transfer: must change the location, may change only the fields
@@ -68,6 +76,7 @@ service cloud.firestore {
                'lastUpdated', 'version', 'lastEventId'])
           && isServerTime('locationUpdatedAt')
           && isServerTime('lastUpdated')
+          && raisesVersionByOne()
           // Last, because these read other documents (billed lookups).
           && isKnownLocation(request.resource.data.currentLocation)
           && hasNewHistoryEntry(patientId, request.resource.data.lastEventId);
@@ -89,7 +98,8 @@ service cloud.firestore {
           && changedFields().hasAny(['status'])
           && changedFields().hasOnly(['status', 'lastUpdated', 'version'])
           && isValidStatus(request.resource.data.status)
-          && isServerTime('lastUpdated');
+          && isServerTime('lastUpdated')
+          && raisesVersionByOne();
     }
 
     // --- #23 history entry -------------------------------------------------

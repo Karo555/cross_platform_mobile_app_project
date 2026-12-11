@@ -7,6 +7,7 @@ import '../../../core/widgets/inline_notice.dart';
 import '../../../data/models/location.dart';
 import '../../../data/models/patient.dart';
 import '../../../data/repositories/patient_repository.dart';
+import '../providers.dart';
 
 /// Asks the nurse to confirm moving [patient] from [from] to [to] (#21).
 ///
@@ -64,7 +65,7 @@ class _TransferDialogState extends ConsumerState<TransferDialog> {
             // someone else changed the patient meanwhile, this must fail.
             expectedVersion: widget.patient.version,
           );
-    } on TransferConflict {
+    } on PatientConflict {
       _fail(_Failure.conflict);
       return;
     } catch (_) {
@@ -80,6 +81,12 @@ class _TransferDialogState extends ConsumerState<TransferDialog> {
       _saving = false;
       _failure = failure;
     });
+  }
+
+  /// After a conflict: closes the dialog and loads the patient again (#35).
+  void _refresh() {
+    ref.invalidate(patientProvider(widget.patient.patientId));
+    Navigator.of(context).pop();
   }
 
   @override
@@ -139,8 +146,8 @@ class _TransferDialogState extends ConsumerState<TransferDialog> {
                     // Retrying cannot help: the "From" shown here is out of
                     // date.
                     ? 'This patient was changed by someone else in the '
-                          'meantime, so they were not transferred. Go back '
-                          'and check where they are now.'
+                          'meantime, so they were not transferred. Refresh '
+                          'to see where they are now.'
                     : 'The patient was not transferred. Try again.',
                 color: colors.error,
                 liveRegion: true,
@@ -151,9 +158,11 @@ class _TransferDialogState extends ConsumerState<TransferDialog> {
         actions: [
           TextButton(
             onPressed: _saving ? null : () => Navigator.of(context).pop(),
-            child: Text(conflict ? 'Close' : 'Cancel'),
+            child: const Text('Cancel'),
           ),
-          if (!conflict)
+          if (conflict)
+            FilledButton(onPressed: _refresh, child: const Text('Refresh'))
+          else
             FilledButton(
               onPressed: canConfirm ? _confirm : null,
               child: _saving

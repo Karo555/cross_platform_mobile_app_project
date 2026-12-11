@@ -86,16 +86,38 @@ class FirestorePatientRepository implements PatientRepository {
         );
   }
 
+  /// Runs [write] as a transaction, and once more if the rules reject it.
+  ///
+  /// If two devices write at the same moment, the rules reject the second
+  /// one with `permission-denied`, because its version is out of date by
+  /// then. That looks the same as not being allowed to write at all. The
+  /// second run reads the patient again and finds out which it was: either
+  /// its own checks see the change, or the rules reject it again (#35).
+  Future<void> _runTransaction(TransactionHandler<void> write) async {
+    try {
+      await _db.runTransaction(write);
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') rethrow;
+      await _db.runTransaction(write);
+    }
+  }
+
   @override
-  Future<void> changeStatus(String patientId, PatientStatus status) {
+  Future<void> changeStatus(
+    String patientId,
+    PatientStatus status, {
+    required int expectedVersion,
+  }) {
     final ref = _patients.doc(patientId);
-    return _db.runTransaction((transaction) async {
+    return _runTransaction((transaction) async {
       final doc = await transaction.get(ref);
       if (!doc.exists) throw StateError('No patient with ID $patientId');
       final version = doc.data()?['version'];
       if (version is! int) {
         throw FormatException('Patient $patientId has no valid version');
       }
+      // Someone changed the patient after the doctor confirmed (#35).
+      if (version != expectedVersion) throw const PatientConflict();
       // The fields listed for a status change in docs/schema.md. The
       // location and locationUpdatedAt stay as they are.
       transaction.update(ref, {
@@ -129,7 +151,7 @@ class FirestorePatientRepository implements PatientRepository {
     final entryRef = patientRef.collection('history').doc(eventId);
     final userRef = _db.collection('users').doc(uid);
 
-    return _db.runTransaction((transaction) async {
+    return _runTransaction((transaction) async {
       // A transaction must do all its reads before its writes.
       // Order of checks from docs/schema.md:
       // 1. This eventId was already written: a retry of a transfer that went
@@ -151,7 +173,7 @@ class FirestorePatientRepository implements PatientRepository {
         throw FormatException('Patient $patientId has no valid version');
       }
       // 2. Someone changed the patient after the nurse confirmed (#35).
-      if (version != expectedVersion) throw const TransferConflict();
+      if (version != expectedVersion) throw const PatientConflict();
 
       // Read inside the transaction, not taken from the screen: this is
       // where the patient really is right now.
