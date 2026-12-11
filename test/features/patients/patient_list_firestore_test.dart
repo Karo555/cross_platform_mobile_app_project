@@ -58,7 +58,7 @@ void main() {
             FakeAuthRepository(user: nurse),
           ),
           patientRepositoryProvider.overrideWithValue(
-            FirestorePatientRepository(db),
+            FirestorePatientRepository(db, currentUid: () => 'nurse-uid-1'),
           ),
         ],
         child: const PatientTrackerApp(),

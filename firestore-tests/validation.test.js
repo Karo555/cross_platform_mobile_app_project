@@ -13,6 +13,8 @@ import {
 } from '@firebase/rules-unit-testing';
 import { Timestamp, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 
+import { nurseTransfer } from './transfer_helper.js';
+
 let env;
 
 const nurse = () => env.authenticatedContext('nurse1', { role: 'nurse' }).firestore();
@@ -21,13 +23,6 @@ const doctor = () => env.authenticatedContext('doctor1', { role: 'doctor' }).fir
 const patient = 'patients/HPT-000001';
 const badIdPatient = 'patients/not-a-valid-id';
 
-const transfer = (overrides = {}) => ({
-  currentLocation: 'icu',
-  locationUpdatedAt: serverTimestamp(),
-  lastUpdated: serverTimestamp(),
-  version: 2,
-  ...overrides,
-});
 const statusChange = (overrides = {}) => ({
   status: 'In Treatment',
   lastUpdated: serverTimestamp(),
@@ -57,22 +52,28 @@ beforeEach(async () => {
     await setDoc(doc(db, badIdPatient), { patientId: 'not-a-valid-id', ...data });
     await setDoc(doc(db, 'locations/icu'), { name: 'ICU' });
     await setDoc(doc(db, 'locations/ward-a'), { name: 'Ward A' });
+    await setDoc(doc(db, 'users/nurse1'), { displayName: 'Nora Nurse', role: 'nurse' });
   });
 });
 
 describe('location must exist in locations', () => {
   test('transfer to a known location succeeds', async () => {
-    await assertSucceeds(updateDoc(doc(nurse(), patient), transfer()));
+    await assertSucceeds(nurseTransfer(nurse(), patient));
   });
 
   for (const bad of ['mars', 'ICU', '', 'Discharged']) {
     test(`transfer to "${bad}" is rejected`, async () => {
-      await assertFails(updateDoc(doc(nurse(), patient), transfer({ currentLocation: bad })));
+      await assertFails(nurseTransfer(nurse(), patient, { to: bad }));
     });
   }
 
   test('a non-string location is rejected', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), transfer({ currentLocation: 42 })));
+    // `to` sets both the patient and the history entry, so they agree and only
+    // the location itself is wrong. locations/42 exists, so the string check
+    // is the only thing left to reject the number 42.
+    await env.withSecurityRulesDisabled((ctx) =>
+      setDoc(doc(ctx.firestore(), 'locations/42'), { name: 'Forty-two' }));
+    await assertFails(nurseTransfer(nurse(), patient, { to: 42 }));
   });
 });
 
@@ -96,11 +97,11 @@ describe('status must be one of the four', () => {
 
 describe('timestamps must be server time', () => {
   test('nurse: client-made locationUpdatedAt is rejected', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), transfer({ locationUpdatedAt: clientTime() })));
+    await assertFails(nurseTransfer(nurse(), patient, { update: { locationUpdatedAt: clientTime() } }));
   });
 
   test('nurse: client-made lastUpdated is rejected', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), transfer({ lastUpdated: clientTime() })));
+    await assertFails(nurseTransfer(nurse(), patient, { update: { lastUpdated: clientTime() } }));
   });
 
   test('nurse: leaving the timestamps out is rejected', async () => {
@@ -118,7 +119,7 @@ describe('timestamps must be server time', () => {
 
 describe('patient ID must match the format', () => {
   test('nurse cannot transfer a patient with a malformed ID', async () => {
-    await assertFails(updateDoc(doc(nurse(), badIdPatient), transfer()));
+    await assertFails(nurseTransfer(nurse(), badIdPatient));
   });
 
   test('doctor cannot change the status of a patient with a malformed ID', async () => {

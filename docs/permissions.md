@@ -21,7 +21,7 @@ A patient update is compared with the stored document. `request.resource.data.di
 
 | Role | Must change | May change only |
 |---|---|---|
-| Nurse | `currentLocation` | `currentLocation`, `locationUpdatedAt`, `lastUpdated`, `version` |
+| Nurse | `currentLocation` | `currentLocation`, `locationUpdatedAt`, `lastUpdated`, `version`, `lastEventId` |
 | Doctor | `status` | `status`, `lastUpdated`, `version` |
 
 Any other field in the write (name, age, condition, status for a nurse, location for a doctor, ...) means the whole write is rejected.
@@ -39,14 +39,21 @@ Even with the right role and the right fields, the write is rejected if a value 
 
 The ID format is a placeholder (`HPT-` + 6 capital letters or digits) until #8 decides it. Only `isValidPatientId` has to change then.
 
-The history entry's `toLocation` and `updatedBy == request.auth.uid` are checked when #22 allows writing history; `isKnownLocation` is ready for it.
+## Movement history (#23)
+
+`patients/{id}/history/{eventId}` entries are a permanent record:
+
+- **Create:** only a nurse, and only in the same atomic write that transfers that patient. The rules compare the patient before (`get`) and after (`getAfter`) the write: `fromLocation` must be where the patient was, `toLocation` where they go, and the version must go up by exactly one. An entry on its own is rejected.
+- **Required:** a transfer without its entry is rejected too (#22). The patient's `lastEventId` must name an entry that did not exist before the write and exists after it, and only that entry is accepted. So one transfer makes exactly one entry.
+- **Honest fields:** exactly the 7 schema fields, `eventId` = document ID, `timestamp` = server time, `updatedBy` = the signed-in uid, `updatedByName` = their `users/{uid}.displayName`.
+- **Update / delete:** never, for anyone. Not even inside a transfer (writing to an existing `eventId` counts as an update).
+
+The app side (the transaction that writes both) is `FirestorePatientRepository.transferPatient` (#22).
 
 ## Not covered here (later issues)
 
 - `version` must be exactly the old version + 1: #35
-- Writing the history entry together with the transfer: #22. Until then, history is read-only for everyone.
-- History can never be edited or deleted: #23
 
 ## Tests
 
-`firestore-tests/permissions.test.js` (#17) and `validation.test.js` (#18) have an allowed case for each role and a **rejected** case for every forbidden operation in the matrix. Run them with `npm run test:emulator` in `firestore-tests/` (see README).
+`firestore-tests/permissions.test.js` (#17), `validation.test.js` (#18) and `history.test.js` (#23) have an allowed case for each role and a **rejected** case for every forbidden operation in the matrix. Run them with `npm run test:emulator` in `firestore-tests/` (see README).
