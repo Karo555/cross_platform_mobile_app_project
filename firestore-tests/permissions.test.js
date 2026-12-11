@@ -3,6 +3,7 @@
 //
 // For every role, the allowed write succeeds and every forbidden write is
 // REJECTED by Firestore itself, not just hidden in the app.
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
@@ -12,6 +13,8 @@ import {
   initializeTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+
+import { nurseTransfer } from './transfer_helper.js';
 
 let env;
 
@@ -24,31 +27,28 @@ const wrongRole = () => env.authenticatedContext('admin1', { role: 'admin' }).fi
 const patient = 'patients/HPT-TEST01';
 const history = 'patients/HPT-TEST01/history/event-1';
 
-// What the app sends (lib/data/repositories/patient_repository.dart).
-const transfer = () => ({
-  currentLocation: 'icu',
-  locationUpdatedAt: serverTimestamp(),
-  lastUpdated: serverTimestamp(),
-  version: 2,
-});
+// A doctor's status change as the app sends it. Nurse transfers use
+// nurseTransfer() from transfer_helper.js (patient + history entry).
 const statusChange = () => ({
   status: 'In Treatment',
   lastUpdated: serverTimestamp(),
   version: 2,
 });
 
+const rules = readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+
 before(async () => {
   env = await initializeTestEnvironment({
     projectId: 'demo-rules-test',
-    firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
+    firestore: { rules },
   });
 });
 
 after(() => env.cleanup());
 
-beforeEach(async () => {
-  await env.clearFirestore();
-  await env.withSecurityRulesDisabled(async (ctx) => {
+async function seed(testEnv) {
+  await testEnv.clearFirestore();
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await setDoc(doc(db, patient), {
       patientId: 'HPT-TEST01', name: 'Test Patient', age: 40, condition: 'Test',
@@ -57,12 +57,16 @@ beforeEach(async () => {
     await setDoc(doc(db, history), { fromLocation: 'er', toLocation: 'ward-a' });
     // Transfers must go to a known location since #18.
     await setDoc(doc(db, 'locations/icu'), { name: 'ICU' });
+    await setDoc(doc(db, 'users/nurse1'), { displayName: 'Nora Nurse', role: 'nurse' });
+    await setDoc(doc(db, 'users/doctor1'), { displayName: 'Dana Doctor', role: 'doctor' });
   });
-});
+}
+
+beforeEach(() => seed(env));
 
 describe('nurse: may update the location only', () => {
   test('can transfer a patient', async () => {
-    await assertSucceeds(updateDoc(doc(nurse(), patient), transfer()));
+    await assertSucceeds(nurseTransfer(nurse(), patient));
   });
 
   test('cannot change the status', async () => {
@@ -70,12 +74,12 @@ describe('nurse: may update the location only', () => {
   });
 
   test('cannot sneak a status change into a transfer', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), { ...transfer(), status: 'Discharged' }));
+    await assertFails(nurseTransfer(nurse(), patient, { update: { status: 'Discharged' } }));
   });
 
   for (const field of ['name', 'age', 'condition', 'patientId', 'admissionDate']) {
     test(`cannot change ${field} in a transfer`, async () => {
-      await assertFails(updateDoc(doc(nurse(), patient), { ...transfer(), [field]: 'X' }));
+      await assertFails(nurseTransfer(nurse(), patient, { update: { [field]: 'X' } }));
     });
   }
 
@@ -90,8 +94,37 @@ describe('doctor: may update the status only', () => {
   });
 
   test('cannot transfer a patient', async () => {
-    await assertFails(updateDoc(doc(doctor(), patient), transfer()));
+    await assertFails(nurseTransfer(doctor(), patient, { uid: 'doctor1', name: 'Dana Doctor' }));
   });
+
+  // Two rules stop the transfer above: the patient update and the history
+  // entry are both nurse-only. So if one were weakened, the other would hide
+  // it. Here one rule at a time is switched to "any staff", to show that the
+  // other rejects the doctor on its own.
+  for (const [which, weakened] of [
+    ['patient update', 'isTransferEntry'],
+    ['history entry', 'isNurseTransfer'],
+  ]) {
+    test(`the ${which} rule alone stops a doctor's transfer`, async () => {
+      const start = rules.indexOf(`function ${weakened}(`);
+      const nurseOnly = rules.indexOf("hasRole('nurse')", start);
+      assert.ok(start >= 0 && nurseOnly > start, `no nurse check found in ${weakened}`);
+      const weakEnv = await initializeTestEnvironment({
+        projectId: 'demo-rules-test-weakened',
+        firestore: {
+          rules: rules.slice(0, nurseOnly) + 'isStaff()'
+            + rules.slice(nurseOnly + "hasRole('nurse')".length),
+        },
+      });
+      try {
+        await seed(weakEnv);
+        const db = weakEnv.authenticatedContext('doctor1', { role: 'doctor' }).firestore();
+        await assertFails(nurseTransfer(db, patient, { uid: 'doctor1', name: 'Dana Doctor' }));
+      } finally {
+        await weakEnv.cleanup();
+      }
+    });
+  }
 
   test('cannot sneak a location change into a status change', async () => {
     await assertFails(updateDoc(doc(doctor(), patient), { ...statusChange(), currentLocation: 'icu' }));
@@ -107,7 +140,7 @@ describe('doctor: may update the status only', () => {
 describe('no role, unknown role or signed out: no writes at all', () => {
   for (const [who, db] of [['signed out', anonymous], ['no role', noRole], ['role "admin"', wrongRole]]) {
     test(`${who} cannot transfer`, async () => {
-      await assertFails(updateDoc(doc(db(), patient), transfer()));
+      await assertFails(nurseTransfer(db(), patient));
     });
     test(`${who} cannot change the status`, async () => {
       await assertFails(updateDoc(doc(db(), patient), statusChange()));

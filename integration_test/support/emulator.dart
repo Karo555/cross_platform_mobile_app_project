@@ -71,7 +71,14 @@ Future<void> pumpUntilFound(
 /// Creates the account in the Auth emulator if it does not exist yet, and
 /// sets its `role` claim. Leaves the account signed in. Uses the emulator's
 /// admin API, which accepts the fixed token `owner`.
-Future<void> createAccount(String email, {String? role}) async {
+///
+/// With a [displayName] it also writes the account's `users/{uid}` profile,
+/// which a transfer needs (#22). That requires the Firestore emulator.
+Future<void> createAccount(
+  String email, {
+  String? role,
+  String? displayName,
+}) async {
   final auth = FirebaseAuth.instance;
   try {
     await auth.createUserWithEmailAndPassword(
@@ -80,10 +87,7 @@ Future<void> createAccount(String email, {String? role}) async {
     );
   } on FirebaseAuthException catch (e) {
     if (e.code != 'email-already-in-use') rethrow;
-    await auth.signInWithEmailAndPassword(
-      email: email,
-      password: testPassword,
-    );
+    await auth.signInWithEmailAndPassword(email: email, password: testPassword);
   }
   final uid = auth.currentUser!.uid;
 
@@ -108,6 +112,47 @@ Future<void> createAccount(String email, {String? role}) async {
     await response.drain<void>();
     if (response.statusCode != HttpStatus.ok) {
       fail('Could not set the role of $email: HTTP ${response.statusCode}');
+    }
+  } finally {
+    client.close();
+  }
+
+  if (displayName != null) {
+    await _writeProfile(uid, {
+      'displayName': displayName,
+      'email': email,
+      'role': ?role,
+    });
+  }
+}
+
+/// Writes `users/{uid}` in the Firestore emulator, as the seed script does
+/// for its own accounts. The rules let no client write there, so this uses
+/// the REST API with the `owner` token, which the emulator exempts from them.
+Future<void> _writeProfile(String uid, Map<String, String> fields) async {
+  final client = HttpClient();
+  try {
+    final request = await client.patchUrl(
+      Uri.http(
+        '$emulatorHost:8080',
+        '/v1/projects/$_projectId/databases/(default)/documents/users/$uid',
+      ),
+    );
+    request.headers
+      ..set(HttpHeaders.authorizationHeader, 'Bearer owner')
+      ..contentType = ContentType.json;
+    request.write(
+      jsonEncode({
+        'fields': {
+          for (final MapEntry(:key, :value) in fields.entries)
+            key: {'stringValue': value},
+        },
+      }),
+    );
+    final response = await request.close();
+    await response.drain<void>();
+    if (response.statusCode != HttpStatus.ok) {
+      fail('Could not write the profile of $uid: HTTP ${response.statusCode}');
     }
   } finally {
     client.close();

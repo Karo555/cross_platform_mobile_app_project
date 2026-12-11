@@ -46,7 +46,7 @@ const entry = (eventId, overrides = {}) => ({
 // One atomic write: move the patient AND add the history entry.
 function transfer(db, { eventId = 'event-1', update = patientUpdate(), fields = {} } = {}) {
   const batch = writeBatch(db);
-  batch.update(doc(db, patient), update);
+  batch.update(doc(db, patient), { lastEventId: eventId, ...update });
   batch.set(doc(db, `${patient}/history/${eventId}`), entry(eventId, fields));
   return batch.commit();
 }
@@ -121,9 +121,60 @@ describe('entry fields must be honest', () => {
   test('a missing field is rejected', async () => {
     const db = nurse();
     const batch = writeBatch(db);
-    batch.update(doc(db, patient), patientUpdate());
+    batch.update(doc(db, patient), { lastEventId: 'event-1', ...patientUpdate() });
     const { updatedByName, ...withoutName } = entry('event-1');
     batch.set(doc(db, `${patient}/history/event-1`), withoutName);
+    await assertFails(batch.commit());
+  });
+});
+
+describe('#22: a transfer needs its history entry', () => {
+  test('moving a patient without a history entry is rejected', async () => {
+    await assertFails(updateDoc(doc(nurse(), patient), { lastEventId: 'event-1', ...patientUpdate() }));
+  });
+
+  test('lastEventId must name the entry written in the same transfer', async () => {
+    const db = nurse();
+    const batch = writeBatch(db);
+    batch.update(doc(db, patient), { lastEventId: 'event-OTHER', ...patientUpdate() });
+    batch.set(doc(db, `${patient}/history/event-1`), entry('event-1'));
+    await assertFails(batch.commit());
+  });
+
+  test('lastEventId is required', async () => {
+    const db = nurse();
+    const batch = writeBatch(db);
+    batch.update(doc(db, patient), patientUpdate());
+    batch.set(doc(db, `${patient}/history/event-1`), entry('event-1'));
+    await assertFails(batch.commit());
+  });
+
+  test('retrying a finished transfer (same eventId) is rejected (#34)', async () => {
+    await assertSucceeds(transfer(nurse()));
+    // The patient is now in icu, version 2. Same eventId again, onwards:
+    await assertFails(transfer(nurse(), {
+      update: patientUpdate('ward-a', 3),
+      fields: { fromLocation: 'icu', toLocation: 'ward-a' },
+    }));
+  });
+
+  test('two transfers with different eventIds both succeed', async () => {
+    await assertSucceeds(transfer(nurse()));
+    await assertSucceeds(transfer(nurse(), {
+      eventId: 'event-2',
+      update: patientUpdate('ward-a', 3),
+      fields: { fromLocation: 'icu', toLocation: 'ward-a' },
+    }));
+  });
+
+  // Karolina's case from the #76 review: one move, two entries in the
+  // same batch. History can't be deleted, so a duplicate would be permanent.
+  test('one transfer writing two history entries is rejected', async () => {
+    const db = nurse();
+    const batch = writeBatch(db);
+    batch.update(doc(db, patient), { lastEventId: 'event-a', ...patientUpdate() });
+    batch.set(doc(db, `${patient}/history/event-a`), entry('event-a'));
+    batch.set(doc(db, `${patient}/history/event-b`), entry('event-b'));
     await assertFails(batch.commit());
   });
 });
