@@ -47,6 +47,8 @@ class _ChangeStatusDialogState extends ConsumerState<ChangeStatusDialog> {
   PatientStatus get _current => widget.patient.status;
 
   Future<void> _confirm(PatientStatus status) async {
+    // A second tap can arrive before the button is redrawn as disabled.
+    if (_saving) return;
     setState(() {
       _saving = true;
       _failure = null;

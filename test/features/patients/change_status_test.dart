@@ -208,6 +208,23 @@ void main() {
     expect(repository.patients.single.status, PatientStatus.admitted);
   });
 
+  testWidgets('a double tap changes the status only once', (tester) async {
+    final repository = FakePatientRepository(patients: [testPatient()])
+      ..writeGate = Completer<void>();
+    await _openDialog(tester, repository);
+    await _pick(tester, PatientStatus.discharged);
+
+    // Both taps land before the button is redrawn as disabled.
+    await tester.tap(find.text('Confirm'));
+    await tester.tap(find.text('Confirm'));
+    await tester.pump();
+    repository.writeGate!.complete();
+    await tester.pumpAndSettle();
+
+    expect(repository.changeStatusCalls, hasLength(1));
+    expect(find.text('Status changed to Discharged.'), findsOneWidget);
+  });
+
   testWidgets('a conflict says why and offers a refresh, not a retry', (
     tester,
   ) async {
