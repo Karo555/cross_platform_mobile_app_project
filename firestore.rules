@@ -7,8 +7,9 @@ rules_version = '2';
 //      (docs/permissions.md). Nothing else can be written by any client.
 // #18: the NEW values must be valid: known location, allowed status, server
 //      time, well-formed patient ID.
-// Still to come: atomic transfer + history entry (#22), immutable history
-// (#23), version conflicts (#35). Tests: firestore-tests/.
+// #23: history entries only together with a transfer; never edited/deleted.
+// Still to come: the transfer transaction in the app (#22), version
+// conflicts (#35). Tests: firestore-tests/.
 //
 // Anything not matched below is denied, because Firestore denies by default.
 service cloud.firestore {
@@ -40,7 +41,6 @@ service cloud.firestore {
     }
 
     // A location is valid only if a locations/{id} document exists for it.
-    // #22 reuses this for the history entry's toLocation.
     function isKnownLocation(id) {
       return id is string
           && exists(/databases/$(database)/documents/locations/$(id));
@@ -81,6 +81,39 @@ service cloud.firestore {
           && isServerTime('lastUpdated');
     }
 
+    // --- #23 history entry -------------------------------------------------
+
+    function patientPath(patientId) {
+      return /databases/$(database)/documents/patients/$(patientId);
+    }
+
+    // get()      = the patient BEFORE this write,
+    // getAfter() = the patient as it will be if the whole write succeeds.
+    // An entry is valid only if the same write moves the patient from
+    // fromLocation to toLocation and raises its version by one. A history
+    // entry on its own (no transfer in the same write) therefore fails.
+    function isTransferEntry(patientId, eventId) {
+      let entry = request.resource.data;
+      let before = get(patientPath(patientId)).data;
+      let after = getAfter(patientPath(patientId)).data;
+      return hasRole('nurse')
+          && entry.keys().hasOnly(['eventId', 'patientId', 'fromLocation',
+               'toLocation', 'timestamp', 'updatedBy', 'updatedByName'])
+          && entry.keys().hasAll(['eventId', 'patientId', 'fromLocation',
+               'toLocation', 'timestamp', 'updatedBy', 'updatedByName'])
+          && entry.eventId == eventId
+          && entry.patientId == patientId
+          // Where the patient really was, not what the app thought (#22).
+          && entry.fromLocation == before.currentLocation
+          && entry.toLocation == after.currentLocation
+          && entry.toLocation != entry.fromLocation
+          && after.version == before.version + 1
+          // Server time and the actor from the login, never from the app (#18).
+          && entry.timestamp == request.time
+          && entry.updatedBy == request.auth.uid
+          && entry.updatedByName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName;
+    }
+
     match /patients/{patientId} {
       allow read: if isStaff();
 
@@ -89,10 +122,13 @@ service cloud.firestore {
       allow update: if isValidPatientId(patientId)
                     && (isNurseTransfer() || isDoctorStatusChange());
 
-      // Read-only for now. #22 lets a nurse ADD an entry, only together with
-      // the transfer; #23 keeps it un-editable. Edit/delete: never.
+      // #23: one entry per transfer. A nurse may only CREATE one, and only in
+      // the same atomic write that transfers this patient (#22 does that
+      // write as a transaction). Nobody can update or delete an entry, so
+      // `update` and `delete` are never allowed.
       match /history/{eventId} {
         allow read: if isStaff();
+        allow create: if isTransferEntry(patientId, eventId);
       }
     }
 

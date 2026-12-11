@@ -39,14 +39,21 @@ Even with the right role and the right fields, the write is rejected if a value 
 
 The ID format is a placeholder (`HPT-` + 6 capital letters or digits) until #8 decides it. Only `isValidPatientId` has to change then.
 
-The history entry's `toLocation` and `updatedBy == request.auth.uid` are checked when #22 allows writing history; `isKnownLocation` is ready for it.
+## Movement history (#23)
+
+`patients/{id}/history/{eventId}` entries are a permanent record:
+
+- **Create:** only a nurse, and only in the same atomic write that transfers that patient. The rules compare the patient before (`get`) and after (`getAfter`) the write: `fromLocation` must be where the patient was, `toLocation` where they go, and the version must go up by exactly one. An entry on its own is rejected.
+- **Honest fields:** exactly the 7 schema fields, `eventId` = document ID, `timestamp` = server time, `updatedBy` = the signed-in uid, `updatedByName` = their `users/{uid}.displayName`.
+- **Update / delete:** never, for anyone. Not even inside a transfer (writing to an existing `eventId` counts as an update).
+
+The app side (the transaction that writes both) is #22.
 
 ## Not covered here (later issues)
 
 - `version` must be exactly the old version + 1: #35
-- Writing the history entry together with the transfer: #22. Until then, history is read-only for everyone.
-- History can never be edited or deleted: #23
+- The transfer transaction in the app: #22
 
 ## Tests
 
-`firestore-tests/permissions.test.js` (#17) and `validation.test.js` (#18) have an allowed case for each role and a **rejected** case for every forbidden operation in the matrix. Run them with `npm run test:emulator` in `firestore-tests/` (see README).
+`firestore-tests/permissions.test.js` (#17), `validation.test.js` (#18) and `history.test.js` (#23) have an allowed case for each role and a **rejected** case for every forbidden operation in the matrix. Run them with `npm run test:emulator` in `firestore-tests/` (see README).
