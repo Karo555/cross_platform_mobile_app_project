@@ -101,7 +101,7 @@ The document ID is the Firebase Auth `uid`. Written by the seed script (#10). Cl
 
 A retry after a lost response must not look like a conflict, so check in this order, inside the transaction:
 
-1. If `history/{eventId}` already exists, the transfer already happened. Report success and write nothing (#34).
+1. If `history/{eventId}` already exists, the transfer already happened. Report success and write nothing (#34). If that entry has a different `toLocation`, it is not a retry, so fail instead.
 2. If `version` differs from `expectedVersion`, reject as a conflict (#35).
 3. Otherwise, write the patient update and the history entry together (#22).
 

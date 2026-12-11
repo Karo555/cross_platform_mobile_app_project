@@ -200,6 +200,26 @@ void main() {
     expect(ids, hasLength(1));
   });
 
+  testWidgets('a double tap transfers only once (#34)', (tester) async {
+    final repository = FakePatientRepository(patients: [testPatient()])
+      ..writeGate = Completer<void>();
+    await _start(tester, repository);
+    await _chooseDestination(tester, 'Radiology');
+
+    // Both taps land before the next frame, so the button has not been
+    // redrawn as disabled yet.
+    await tester.tap(find.text('Transfer'));
+    await tester.tap(find.text('Transfer'));
+    await tester.pump();
+    repository.writeGate!.complete();
+    await tester.pumpAndSettle();
+
+    expect(repository.transferCalls, hasLength(1));
+    expect(repository.history['HPT-TEST01'], hasLength(1));
+    expect(find.text('Moved to Radiology.'), findsOneWidget);
+    expect(find.byType(PatientDetailsScreen), findsOneWidget);
+  });
+
   testWidgets('each new transfer gets a new event ID', (tester) async {
     final repository = FakePatientRepository(patients: [testPatient()]);
     await _start(tester, repository);

@@ -49,6 +49,8 @@ class _TransferDialogState extends ConsumerState<TransferDialog> {
   _Failure? _failure;
 
   Future<void> _confirm() async {
+    // A second tap can arrive before the button is redrawn as disabled.
+    if (_saving) return;
     setState(() {
       _saving = true;
       _failure = null;
