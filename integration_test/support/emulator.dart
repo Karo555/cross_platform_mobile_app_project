@@ -68,6 +68,21 @@ Future<void> pumpUntilFound(
   fail('Not found within $timeout: $finder');
 }
 
+/// Pumps until [finder] finds nothing, or fails after [timeout]. The partner
+/// of [pumpUntilFound], for waiting out a screen that is being popped.
+Future<void> pumpUntilGone(
+  WidgetTester tester,
+  Finder finder, {
+  Duration timeout = const Duration(seconds: 15),
+}) async {
+  final end = DateTime.now().add(timeout);
+  while (DateTime.now().isBefore(end)) {
+    await tester.pump(const Duration(milliseconds: 100));
+    if (finder.evaluate().isEmpty) return;
+  }
+  fail('Still on screen after $timeout: $finder');
+}
+
 /// Creates the account in the Auth emulator if it does not exist yet, and
 /// sets its `role` claim. Leaves the account signed in. Uses the emulator's
 /// admin API, which accepts the fixed token `owner`.
