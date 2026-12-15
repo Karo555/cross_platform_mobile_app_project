@@ -112,7 +112,14 @@ npm install
 npm run test:emulator
 ```
 
-`test:emulator` starts the Firestore emulator, runs the tests and stops it again, so no other emulator may be using port 8080. The `PERMISSION_DENIED` lines in the output are expected: they are the rejections the tests check for.
+`test:emulator` starts the Firestore emulator, runs the tests and stops it again, so no other emulator may be using port 8080. The `PERMISSION_DENIED` lines in the output are expected: they are the rejections the tests check for. CI runs these tests on every PR (`.github/workflows/rules-tests.yml`).
+
+### UI-bypass demo (#20)
+`tools/bypass_demo.py` signs in as the test accounts and sends writes straight to Firestore, without the app, to show that the backend itself rejects what a role may not do. Run it with the emulators running and seeded (see [Test data: seed script (#10)](#test-data-seed-script-10) for the Python setup):
+
+```bash
+python tools/bypass_demo.py
+```
 
 ### Point the app at the emulators
 Debug builds use the emulators automatically (`lib/data/firebase/firebase_setup.dart`). Tell the app where your PC is:
