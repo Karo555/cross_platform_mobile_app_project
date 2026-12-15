@@ -36,6 +36,7 @@ Even with the right role and the right fields, the write is rejected if a value 
 | Status is `Admitted`, `In Treatment`, `Ready for Discharge` or `Discharged` (exact spelling) | `isValidStatus` | doctor: `status` |
 | Timestamps equal the server time (`request.time`), so the app must send `serverTimestamp()` | `isServerTime` | nurse: `locationUpdatedAt`, `lastUpdated`; doctor: `lastUpdated` |
 | Patient document ID matches the format | `isValidPatientId` | every patient update |
+| `version` is exactly the old version + 1 (#35, see [concurrency.md](concurrency.md)) | `raisesVersionByOne` | every patient update |
 
 The ID format is a placeholder (`HPT-` + 6 capital letters or digits) until #8 decides it. Only `isValidPatientId` has to change then.
 
@@ -49,10 +50,6 @@ The ID format is a placeholder (`HPT-` + 6 capital letters or digits) until #8 d
 - **Update / delete:** never, for anyone. Not even inside a transfer (writing to an existing `eventId` counts as an update).
 
 The app side (the transaction that writes both) is `FirestorePatientRepository.transferPatient` (#22).
-
-## Not covered here (later issues)
-
-- `version` must be exactly the old version + 1: #35
 
 ## Tests
 

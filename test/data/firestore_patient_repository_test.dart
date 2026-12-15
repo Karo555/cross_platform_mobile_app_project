@@ -44,6 +44,35 @@ Map<String, dynamic> _historyDoc(
   'updatedByName': 'Test Nurse',
 };
 
+/// Rejects the first transaction like the rules do, after [onDenied] has
+/// changed the data: what the slower of two devices experiences (#35).
+class _DeniedOnceFirestore extends FakeFirebaseFirestore {
+  Future<void> Function()? onDenied;
+  int transactions = 0;
+
+  @override
+  Future<T> runTransaction<T>(
+    TransactionHandler<T> transactionHandler, {
+    Duration timeout = const Duration(seconds: 30),
+    int maxAttempts = 5,
+  }) async {
+    transactions++;
+    if (onDenied case final change?) {
+      onDenied = null;
+      await change();
+      throw FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'permission-denied',
+      );
+    }
+    return super.runTransaction(
+      transactionHandler,
+      timeout: timeout,
+      maxAttempts: maxAttempts,
+    );
+  }
+}
+
 void main() {
   late FakeFirebaseFirestore db;
   late FirestorePatientRepository repository;
@@ -188,7 +217,11 @@ void main() {
     test('changes only status, lastUpdated and version', () async {
       await patientRef().set(_patientDoc(version: 4));
 
-      await repository.changeStatus('HPT-TEST01', PatientStatus.discharged);
+      await repository.changeStatus(
+        'HPT-TEST01',
+        PatientStatus.discharged,
+        expectedVersion: 4,
+      );
       final data = (await patientRef().get()).data()!;
 
       expect(data['status'], 'Discharged');
@@ -199,9 +232,29 @@ void main() {
       expect(data['locationUpdatedAt'], Timestamp.fromDate(_movedAt));
     });
 
+    test('a stale version throws PatientConflict and writes nothing', () async {
+      await patientRef().set(_patientDoc(version: 4));
+
+      await expectLater(
+        repository.changeStatus(
+          'HPT-TEST01',
+          PatientStatus.discharged,
+          expectedVersion: 3,
+        ),
+        throwsA(isA<PatientConflict>()),
+      );
+      final data = (await patientRef().get()).data()!;
+      expect(data['status'], 'In Treatment');
+      expect(data['version'], 4);
+    });
+
     test('fails for an unknown patient and writes nothing', () async {
       await expectLater(
-        repository.changeStatus('HPT-NOPE', PatientStatus.admitted),
+        repository.changeStatus(
+          'HPT-NOPE',
+          PatientStatus.admitted,
+          expectedVersion: 1,
+        ),
         throwsStateError,
       );
       expect((await patientRef('HPT-NOPE').get()).exists, isFalse);
@@ -276,17 +329,14 @@ void main() {
       expect(await historyIds(), ['event-1']);
     });
 
-    test(
-      'a stale version throws TransferConflict and writes nothing',
-      () async {
-        await expectLater(
-          transfer(expectedVersion: 2),
-          throwsA(isA<TransferConflict>()),
-        );
-        expect((await patientRef().get()).data()!['currentLocation'], 'ward-a');
-        expect(await historyIds(), isEmpty);
-      },
-    );
+    test('a stale version throws PatientConflict and writes nothing', () async {
+      await expectLater(
+        transfer(expectedVersion: 2),
+        throwsA(isA<PatientConflict>()),
+      );
+      expect((await patientRef().get()).data()!['currentLocation'], 'ward-a');
+      expect(await historyIds(), isEmpty);
+    });
 
     test('fromLocation is read from the patient, not the app', () async {
       await transfer();
@@ -323,6 +373,58 @@ void main() {
     });
   });
 
+  group('rejected by the rules (#35)', () {
+    late _DeniedOnceFirestore denied;
+
+    setUp(() async {
+      denied = _DeniedOnceFirestore();
+      repository = FirestorePatientRepository(
+        denied,
+        currentUid: () => 'nurse-uid-1',
+      );
+      await denied.doc('patients/HPT-TEST01').set(_patientDoc(version: 3));
+      await denied.doc('users/nurse-uid-1').set({'displayName': 'Test Nurse'});
+    });
+
+    Future<void> transfer() => repository.transferPatient(
+      patientId: 'HPT-TEST01',
+      toLocation: 'icu',
+      eventId: 'event-1',
+      expectedVersion: 3,
+    );
+
+    test('because another device was faster: a conflict', () async {
+      denied.onDenied = () => denied.doc('patients/HPT-TEST01').update({
+        'currentLocation': 'er',
+        'version': 4,
+      });
+
+      await expectLater(transfer(), throwsA(isA<PatientConflict>()));
+
+      final patient = (await denied.doc('patients/HPT-TEST01').get()).data()!;
+      expect(patient['currentLocation'], 'er');
+    });
+
+    test('because this transfer already went through: success', () async {
+      denied.onDenied = () => denied
+          .doc('patients/HPT-TEST01/history/event-1')
+          .set(_historyDoc('event-1', at: _movedAt, to: 'icu'));
+
+      await transfer();
+
+      final patient = (await denied.doc('patients/HPT-TEST01').get()).data()!;
+      expect(patient['version'], 3); // nothing written twice
+    });
+
+    test('is tried only once more', () async {
+      Future<void> denyAgain() async => denied.onDenied = denyAgain;
+      denied.onDenied = denyAgain;
+
+      await expectLater(transfer(), throwsA(isA<FirebaseException>()));
+      expect(denied.transactions, 2);
+    });
+  });
+
   test('patientProvider passes on Firestore changes as they happen', () async {
     // The details screen watches this provider, so this is the path a change
     // made on another device takes to the screen (#16).
@@ -339,7 +441,11 @@ void main() {
     );
 
     await pumpEventQueue();
-    await repository.changeStatus('HPT-TEST01', PatientStatus.discharged);
+    await repository.changeStatus(
+      'HPT-TEST01',
+      PatientStatus.discharged,
+      expectedVersion: 1,
+    );
     await pumpEventQueue();
 
     expect(statuses.nonNulls, [

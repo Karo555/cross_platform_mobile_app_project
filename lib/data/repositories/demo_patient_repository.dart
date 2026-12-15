@@ -75,12 +75,18 @@ class DemoPatientRepository implements PatientRepository {
   }
 
   @override
-  Future<void> changeStatus(String patientId, PatientStatus status) async {
+  Future<void> changeStatus(
+    String patientId,
+    PatientStatus status, {
+    required int expectedVersion,
+  }) async {
     await Future<void>.delayed(writeDelay);
     final index = _current.indexWhere((p) => p.patientId == patientId);
     if (index == -1) throw StateError('No patient with ID $patientId');
+    final patient = _current[index];
+    if (patient.version != expectedVersion) throw const PatientConflict();
 
-    _replace(index, _current[index].withStatus(status, at: DateTime.now()));
+    _replace(index, patient.withStatus(status, at: DateTime.now()));
   }
 
   @override
@@ -100,7 +106,7 @@ class DemoPatientRepository implements PatientRepository {
     // Same order as the Firestore version (docs/schema.md).
     if (_history.any((e) => e.eventId == eventId)) return;
     final patient = _current[index];
-    if (patient.version != expectedVersion) throw const TransferConflict();
+    if (patient.version != expectedVersion) throw const PatientConflict();
 
     final user = _currentUser();
     final at = DateTime.now();
