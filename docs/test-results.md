@@ -51,11 +51,26 @@ Copy the model and OS version into every result row below. Keep
    `SEED_PASSWORD`.
 2. NFC tags and QR codes prepared per #8: one tag and one printed code per test
    patient, plus a malformed tag and a tag holding a well-formed but unknown ID.
-3. Both devices on the same backend (emulator with ports forwarded, or the same
-   cloud project) and both on a release-mode or profile-mode build, not a debug
-   build with a hot-reload session attached.
-4. Re-seed between runs where a test writes data, so patient versions and
-   history start from a known state.
+3. Both devices on the same backend, and built so they actually use it:
+
+   | Backend | Build |
+   |---|---|
+   | Emulator | debug build with `--dart-define=USE_FIRESTORE_DATA=true`, plus the `EMULATOR_HOST` for that device (see [Point the app at the emulators](../README.md#point-the-app-at-the-emulators)) |
+   | Cloud | release or profile build with `--dart-define=USE_FIRESTORE_DATA=true`, after the rules are deployed |
+
+   Both halves matter. `initFirebase()` connects to the emulators only in a
+   debug build, so a release or profile build always talks to the real project.
+   And `USE_FIRESTORE_DATA` is off by default, so without it each device serves
+   its own in-memory demo data: AT-2 and AT-8 would fail, and other tests could
+   pass without the backend being involved at all.
+
+   Do not hot-reload during a run. `--dart-define` values are fixed at build
+   time, so a reload keeps the old ones.
+4. Re-seed with `python tools/seed.py --reset` between runs where a test writes
+   data, so locations, patient versions and history start from a known state.
+   Plain `tools/seed.py` keeps existing patients, so the previous run's
+   transfers, versions and history would carry over. The exception is AT-3,
+   which reads the history AT-2 produced: do not re-seed between those two.
 
 ---
 
@@ -116,20 +131,23 @@ Target patient `HPT-000001` (Alma Example, Surgery).
 3. Pick `ICU` and read the confirmation dialog.
 4. Confirm, and watch the Android device without touching it.
 5. Note the time between confirming on iOS and the row changing on Android.
-6. Repeat steps 1–5 in the other direction: transfer on Android, observe iOS.
+6. Repeat steps 1–5 in the other direction: on Android, transfer the same
+   patient ICU → Ward A and observe iOS. Not ICU again — the patient is already
+   there after step 4, and the destination list leaves out the current location.
 
 **Expected result**
 
 - The destination list shows the seeded locations by display name and excludes
   the patient's current location.
-- The confirmation dialog names the patient and the direction, Surgery → ICU.
+- The confirmation dialog names the patient and the direction: Surgery → ICU
+  on iOS, then ICU → Ward A on Android.
 - The confirm button is disabled while the request is in flight, and success is
   shown only after the backend acknowledges.
 - On the observing device, the list row and the open details screen update to
-  ICU without any manual refresh or app restart, and `locationUpdatedAt` shows
-  the new time.
+  the new location without any manual refresh or app restart, and
+  `locationUpdatedAt` shows the new time.
 - Latency noted in the Notes column for both directions (#29 asks for it).
-- Exactly one new history entry exists for the patient.
+- Exactly one new history entry per transfer, so two after step 6.
 
 **Results**
 
@@ -144,7 +162,9 @@ Target patient `HPT-000001` (Alma Example, Surgery).
 
 Covers #23, #24.
 
-**Preconditions**: `HPT-000001` has at least two transfers from AT-2.
+**Preconditions**: run straight after AT-2 with no re-seed in between, so
+`HPT-000001` still carries both of its transfers (Surgery → ICU, then
+ICU → Ward A).
 
 **Steps**
 
@@ -253,6 +273,10 @@ Covers #15, #18.
 **Preconditions**: signed in as `nurse1@test.local`. A malformed tag or code
 (for example `HELLO`), and a well-formed but unseeded ID (`HPT-999999`).
 
+`HPT-999999` is well-formed only under the placeholder format in `tools/seed.py`
+(`HPT-` plus six characters). If #8 settles on a different one, replace it with
+an unseeded ID in that format, or this test checks the malformed path twice.
+
 **Steps**
 
 1. Scan the malformed identifier by NFC.
@@ -285,9 +309,15 @@ Covers #15, #18.
 Read-only viewing from cache, no silent write queuing. Covers #30, #31, #32, and
 the airplane-mode part of #44.
 
-**Preconditions**: signed in as `nurse1@test.local`, online. Patient
-`HPT-000004` (Dario Mock, ICU) opened once so it is cached; `HPT-000012` never
-opened on this device since the last reinstall.
+**Preconditions**: signed in as `nurse1@test.local`, online, with
+`HPT-000004` (Dario Mock, ICU) opened once so it is cached.
+
+Step 6 needs a patient that is *not* cached, and that takes a second device
+state: a fresh install, signed in, put offline before the patient list ever
+loads. The list streams the whole `patients` collection, so a single look at it
+caches all 15 patients, `HPT-000012` included — opening it would then succeed
+from cache. Run steps 1–5 and 7–8 on the normal install and step 6 on the fresh
+one.
 
 **Steps**
 
@@ -296,7 +326,8 @@ opened on this device since the last reinstall.
 3. Open `HPT-000004` from the list.
 4. Look for the stale-data marking and the last-sync time.
 5. Try to start a transfer.
-6. Try to open `HPT-000012`.
+6. On the fresh install described above — signed in, offline before the list
+   loaded — open the app and try to reach `HPT-000012`.
 7. Start a transfer while still online, and switch to airplane mode during the
    write.
 8. Turn airplane mode off, wait, then re-check the patient and its history.
@@ -308,7 +339,8 @@ opened on this device since the last reinstall.
   last-sync time.
 - Step 5: transfer and status actions are disabled with an explanation, not
   queued.
-- Step 6 explains that connectivity is required.
+- Step 6 explains that connectivity is required, because nothing for that
+  patient is in the cache.
 - Step 7 fails visibly, and step 8 shows no ghost write: no late location change
   and no extra history entry.
 
@@ -335,11 +367,12 @@ its `version` before each part.
    Ward A → Radiology for the same patient.
 2. Confirm both as close to simultaneously as possible.
 3. Read both screens, then the patient's location, version and history.
-4. Re-seed. On one device, open a transfer confirmation and double-tap confirm
-   as fast as possible.
+4. Re-seed with `python tools/seed.py --reset`. On one device, open a transfer
+   confirmation and double-tap confirm as fast as possible.
 5. Check the history entry count.
-6. Re-seed. Start a transfer, force a timeout (airplane mode right after
-   confirming, then back online), and retry from the error state.
+6. Re-seed with `python tools/seed.py --reset`. Start a transfer, force a
+   timeout (airplane mode right after confirming, then back online), and retry
+   from the error state.
 7. Check the history entry count and the patient's location again.
 
 **Expected result**
