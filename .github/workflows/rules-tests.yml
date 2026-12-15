@@ -1,0 +1,29 @@
+# Runs the security-rules tests (#20) against the Firestore emulator, so a PR
+# that weakens firestore.rules gets a failing check.
+name: Rules tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  rules-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      # The Firestore emulator runs on Java.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --global firebase-tools
+      - run: npm ci
+        working-directory: firestore-tests
+      # Needs no login or secrets: the demo- project exists only in the emulator.
+      - run: npm run test:emulator
+        working-directory: firestore-tests
