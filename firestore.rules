@@ -75,7 +75,9 @@ service cloud.firestore {
 
     // #22: a transfer must create its history entry in the SAME write.
     // lastEventId names that entry; it must not exist before the write
-    // (so a retry of the same transfer is refused, #34) and must exist after.
+    // and must exist after. So the rules refuse to write the same transfer
+    // twice, also a harmless retry: the app must check for the entry first
+    // and report success (#34).
     function hasNewHistoryEntry(patientId, eventId) {
       return eventId is string
           && !exists(/databases/$(database)/documents/patients/$(patientId)/history/$(eventId))

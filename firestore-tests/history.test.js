@@ -149,7 +149,7 @@ describe('#22: a transfer needs its history entry', () => {
     await assertFails(batch.commit());
   });
 
-  test('retrying a finished transfer (same eventId) is rejected (#34)', async () => {
+  test('writing a finished transfer again (same eventId) is rejected, so the app must check first (#34)', async () => {
     await assertSucceeds(transfer(nurse()));
     // The patient is now in icu, version 2. Same eventId again, onwards:
     await assertFails(transfer(nurse(), {
