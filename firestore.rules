@@ -61,8 +61,11 @@ service cloud.firestore {
     // #35: the version counts the changes, so a write based on an old copy of
     // the patient carries the wrong number and is rejected. Without this, a
     // client could also set any version and make old screens look current.
+    // `is int` because 6.0 == 5 + 1 too: a decimal version would pass the
+    // comparison, and the app could then no longer read the patient.
     function raisesVersionByOne() {
-      return request.resource.data.version == resource.data.version + 1;
+      return request.resource.data.version is int
+          && request.resource.data.version == resource.data.version + 1;
     }
 
     // --- #17 role matrix (+ #18 values) -----------------------------------

@@ -75,19 +75,86 @@ describe('every change raises the version by exactly one', () => {
     const { version, ...withoutVersion } = statusChange(6);
     await assertFails(updateDoc(doc(as('doctor1', 'doctor'), patient), withoutVersion));
   });
+
+  // The JavaScript SDK always sends 6.0 as the whole number 6, so this test
+  // writes through the REST API, where a decimal can be sent on purpose.
+  test('doctor: a decimal version (6.0) is rejected', async () => {
+    const statusCode = await restStatusChange({ doubleValue: 6.0 });
+    assert.equal(statusCode, 403);
+    let stored;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      stored = (await getDoc(doc(ctx.firestore(), patient))).data();
+    });
+    assert.equal(stored.version, 5);
+  });
+
+  // Proves the REST request itself is correct: the same write with the whole
+  // number 6 is accepted. Without this, the test above could pass because of
+  // a broken request rather than because of the rule.
+  test('doctor: the same REST write with version 6 is accepted', async () => {
+    assert.equal(await restStatusChange({ integerValue: '6' }), 200);
+  });
 });
+
+// A doctor's status change sent to the emulator's REST API as doctor1.
+// The emulator accepts unsigned ID tokens, like the ones the test library uses.
+async function restStatusChange(version) {
+  const { host, port } = env.emulators.firestore;
+  const encode = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const now = Math.floor(Date.now() / 1000);
+  const token = [
+    encode({ alg: 'none', typ: 'JWT' }),
+    encode({
+      iss: 'https://securetoken.google.com/demo-rules-test',
+      aud: 'demo-rules-test',
+      iat: now,
+      exp: now + 3600,
+      auth_time: now,
+      sub: 'doctor1',
+      user_id: 'doctor1',
+      role: 'doctor',
+      firebase: { sign_in_provider: 'custom', identities: {} },
+    }),
+    '',
+  ].join('.');
+  const name = `projects/demo-rules-test/databases/(default)/documents/${patient}`;
+  const response = await fetch(
+    `http://${host}:${port}/v1/projects/demo-rules-test/databases/(default)/documents:commit`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        writes: [{
+          update: { name, fields: { status: { stringValue: 'In Treatment' }, version } },
+          updateMask: { fieldPaths: ['status', 'version'] },
+          updateTransforms: [{ fieldPath: 'lastUpdated', setToServerValue: 'REQUEST_TIME' }],
+        }],
+      }),
+    },
+  );
+  return response.status;
+}
 
 describe('two devices at the same moment', () => {
   class Conflict extends Error {}
 
   // Makes both devices read the patient before either of them writes.
+  // If one device fails before it gets here, the other would wait forever
+  // and hang the whole suite, so the wait gives up after 5 seconds.
   function bothHaveRead() {
     let waiting = 0;
     let open;
     const gate = new Promise((resolve) => { open = resolve; });
     return () => {
       if (++waiting === 2) open();
-      return gate;
+      let timer;
+      const giveUp = new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('the other device never read the patient')),
+          5000,
+        );
+      });
+      return Promise.race([gate, giveUp]).finally(() => clearTimeout(timer));
     };
   }
 
