@@ -29,10 +29,18 @@ abstract interface class PatientRepository {
   /// `lastUpdated` and `version`; the location and `locationUpdatedAt` stay
   /// as they are, also for [PatientStatus.discharged].
   ///
+  /// [expectedVersion] is the `version` the doctor saw when confirming; if
+  /// the patient has changed since, this throws [PatientConflict] and writes
+  /// nothing (#35).
+  ///
   /// Completes only once the backend has accepted the write, and throws if it
   /// did not. It must not queue the write for later, so the Firestore
   /// version uses a transaction, which fails instead of waiting offline.
-  Future<void> changeStatus(String patientId, PatientStatus status);
+  Future<void> changeStatus(
+    String patientId,
+    PatientStatus status, {
+    required int expectedVersion,
+  });
 
   /// Moves the patient to [toLocation] (nurses only, #21). Changes
   /// `currentLocation`, `locationUpdatedAt`, `lastUpdated` and `version`, and
@@ -41,7 +49,7 @@ abstract interface class PatientRepository {
   /// [eventId] identifies this one transfer: pass the same ID when retrying,
   /// so a retry after a lost response does not move the patient twice (#34).
   /// [expectedVersion] is the `version` the nurse saw when confirming; if the
-  /// patient has changed since, this throws [TransferConflict] and writes
+  /// patient has changed since, this throws [PatientConflict] and writes
   /// nothing (#35). The checks run in the order listed in `docs/schema.md`.
   ///
   /// Like [changeStatus], completes only once the backend has accepted the
@@ -54,14 +62,14 @@ abstract interface class PatientRepository {
   });
 }
 
-/// Thrown by [PatientRepository.transferPatient] when the patient changed
-/// after the nurse confirmed, for example because someone else moved them
-/// first. Nothing was written.
-class TransferConflict implements Exception {
-  const TransferConflict();
+/// Thrown by a transfer or status change when the patient changed after the
+/// screen showed them, for example because someone else moved them first.
+/// Nothing was written. See `docs/concurrency.md` (#35).
+class PatientConflict implements Exception {
+  const PatientConflict();
 
   @override
-  String toString() => 'TransferConflict: the patient changed meanwhile';
+  String toString() => 'PatientConflict: the patient changed meanwhile';
 }
 
 /// Set `--dart-define=USE_FIRESTORE_DATA=true` to read patients from

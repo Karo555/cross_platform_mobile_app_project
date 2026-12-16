@@ -112,7 +112,8 @@ class FakePatientRepository implements PatientRepository {
     }
   }
 
-  final changeStatusCalls = <({String patientId, PatientStatus status})>[];
+  final changeStatusCalls =
+      <({String patientId, PatientStatus status, int expectedVersion})>[];
   final transferCalls =
       <
         ({
@@ -130,8 +131,16 @@ class FakePatientRepository implements PatientRepository {
   Object? writeError;
 
   @override
-  Future<void> changeStatus(String patientId, PatientStatus status) async {
-    changeStatusCalls.add((patientId: patientId, status: status));
+  Future<void> changeStatus(
+    String patientId,
+    PatientStatus status, {
+    required int expectedVersion,
+  }) async {
+    changeStatusCalls.add((
+      patientId: patientId,
+      status: status,
+      expectedVersion: expectedVersion,
+    ));
     await writeGate?.future;
     if (writeError case final error?) throw error;
     update([
