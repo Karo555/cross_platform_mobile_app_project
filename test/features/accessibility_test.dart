@@ -17,6 +17,7 @@ import 'package:patient_tracker/features/patients/screens/history_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_details_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_list_screen.dart';
 import 'package:patient_tracker/features/patients/screens/transfer_screen.dart';
+import 'package:patient_tracker/features/patients/widgets/change_status_dialog.dart';
 import 'package:patient_tracker/features/patients/widgets/transfer_dialog.dart';
 
 import '../support/fake_auth_repository.dart';
@@ -189,6 +190,18 @@ Future<void> _openTransferDialog(
   expect(find.byType(TransferDialog), findsOneWidget);
 }
 
+/// Opens the confirm step of a status change, which only a doctor can reach.
+Future<void> _openStatusDialog(
+  WidgetTester tester, {
+  FakePatientRepository? patients,
+  bool online = true,
+}) async {
+  await _pumpApp(tester, patients: patients, user: _doctor, online: online);
+  await _openPatient(tester);
+  await _tap(tester, find.text('Change status'));
+  expect(find.byType(ChangeStatusDialog), findsOneWidget);
+}
+
 /// One screen or state to check: the name it is reported under, and how to
 /// get to it.
 ///
@@ -281,19 +294,44 @@ final _screens = <_Screen>[
       expect(find.byType(HistoryScreen), findsOneWidget);
     },
   ),
+  // Both confirm dialogs, in all three shapes each has. The two notices are
+  // the reason they are covered three times rather than once: `InlineNotice`
+  // is given an arbitrary colour, so a dialog without a notice says nothing
+  // about the contrast of the same dialog with one.
   (
     name: 'change status dialog',
     open: (tester) async {
-      await _pumpApp(tester, user: _doctor);
-      await _openPatient(tester);
-      await _tap(tester, find.text('Change status'));
-      expect(find.byType(Dialog), findsOneWidget);
+      await _openStatusDialog(tester);
     },
   ),
-  // The confirm step of the core flow (AT-2), in all three shapes it has.
-  // The two notices are the reason it is covered three times rather than
-  // once: `InlineNotice` is given an arbitrary colour, so the dialog without
-  // a notice says nothing about the contrast of the dialog with one.
+  (
+    name: 'change status dialog while offline',
+    open: (tester) async {
+      await _openStatusDialog(tester, online: false);
+      // `colorScheme.onSurfaceVariant` on the dialog surface.
+      expect(find.byType(InlineNotice), findsOneWidget);
+    },
+  ),
+  (
+    name: 'change status dialog after a failed change',
+    open: (tester) async {
+      await _openStatusDialog(
+        tester,
+        // The conflict message, which is the longest text the dialog can
+        // show and the one a doctor most needs to be able to read.
+        patients: _repositoryWithHistory()
+          ..writeError = const PatientConflict(),
+      );
+      // A status other than the current one, so that Confirm is enabled.
+      await _tap(
+        tester,
+        find.widgetWithText(RadioListTile<PatientStatus>, 'Admitted'),
+      );
+      await _tap(tester, find.widgetWithText(FilledButton, 'Confirm'));
+      // `colorScheme.error` on the dialog surface.
+      expect(find.byType(InlineNotice), findsOneWidget);
+    },
+  ),
   (
     name: 'transfer confirmation dialog',
     open: (tester) async {
@@ -316,7 +354,7 @@ final _screens = <_Screen>[
         // The conflict message, which is the longest text the dialog can
         // show and the one a nurse most needs to be able to read.
         patients: _repositoryWithHistory()
-          ..writeError = const TransferConflict(),
+          ..writeError = const PatientConflict(),
       );
       await _tap(tester, find.widgetWithText(FilledButton, 'Transfer'));
       // `colorScheme.error` on the dialog surface.
