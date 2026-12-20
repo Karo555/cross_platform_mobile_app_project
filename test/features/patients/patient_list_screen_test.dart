@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:clock/clock.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,6 +12,7 @@ import 'package:patient_tracker/data/repositories/auth_repository.dart';
 import 'package:patient_tracker/data/repositories/patient_repository.dart';
 import 'package:patient_tracker/features/patients/screens/patient_details_screen.dart';
 import 'package:patient_tracker/features/patients/widgets/patient_tile.dart';
+import 'package:patient_tracker/features/scan/screens/scanner_screen.dart';
 
 import '../../support/fake_auth_repository.dart';
 import '../../support/fake_patient_repository.dart';
@@ -233,5 +235,233 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tapping action button opens scan/find bottom sheet', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await _pumpApp(tester, FakePatientRepository(patients: [testPatient()]));
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Find or scan patient'), findsOneWidget);
+    expect(find.text('Scan QR code'), findsOneWidget);
+    expect(find.text('Scan NFC tag'), findsOneWidget);
+    expect(find.text('Enter patient ID'), findsNothing);
+    expect(find.text('Add a new patient'), findsOneWidget);
+    expect(find.text('Fill admission form'), findsOneWidget);
+  });
+
+  testWidgets('tapping "Scan QR code" opens the scanner', (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await _pumpApp(tester, FakePatientRepository(patients: [testPatient()]));
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Scan QR code'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.byType(ScannerScreen), findsOneWidget);
+  });
+
+  testWidgets('top bar search filters patients interactively by ID', (
+    tester,
+  ) async {
+    await _pumpApp(
+      tester,
+      FakePatientRepository(
+        patients: [
+          testPatient(patientId: 'HPT-TEST01', name: 'Test Patient 01'),
+          testPatient(patientId: 'HPT-TEST02', name: 'Test Patient 02'),
+        ],
+      ),
+    );
+
+    expect(find.byType(TextField), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'TEST02');
+    await tester.pumpAndSettle();
+
+    expect(find.text('Test Patient 01'), findsNothing);
+    expect(find.text('Test Patient 02'), findsOneWidget);
+
+    await tester.tap(find.text('Test Patient 02'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(PatientDetailsScreen), findsOneWidget);
+    expect(find.text('HPT-TEST02'), findsOneWidget);
+  });
+
+  testWidgets('closing top bar search restores the full list', (tester) async {
+    await _pumpApp(
+      tester,
+      FakePatientRepository(
+        patients: [
+          testPatient(patientId: 'HPT-TEST01', name: 'Test Patient 01'),
+          testPatient(patientId: 'HPT-TEST02', name: 'Test Patient 02'),
+        ],
+      ),
+    );
+
+    await tester.enterText(find.byType(TextField), 'TEST02');
+    await tester.pumpAndSettle();
+    expect(find.text('Test Patient 01'), findsNothing);
+
+    await tester.tap(find.byTooltip('Close search'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Test Patient 01'), findsOneWidget);
+    expect(find.text('Test Patient 02'), findsOneWidget);
+    expect(find.byTooltip('Sign out'), findsOneWidget);
+  });
+
+  testWidgets('top bar has sign out on left, replaced by back during search, and keeps filter button', (
+    tester,
+  ) async {
+    await _pumpApp(tester, FakePatientRepository(patients: [testPatient()]));
+
+    final appBar = find.byType(AppBar);
+    final signOutButton = find.byTooltip('Sign out');
+    final searchField = find.byType(TextField);
+    final filterButton = find.byTooltip('Filter patients');
+
+    expect(signOutButton, findsOneWidget);
+    expect(searchField, findsOneWidget);
+    expect(filterButton, findsOneWidget);
+    expect(
+      tester.getCenter(signOutButton).dx,
+      lessThan(tester.getCenter(searchField).dx),
+    );
+    expect(
+      tester.getCenter(filterButton).dx,
+      greaterThan(tester.getCenter(searchField).dx),
+    );
+    expect(find.descendant(of: appBar, matching: signOutButton), findsOneWidget);
+
+    await tester.tap(searchField);
+    await tester.pumpAndSettle();
+
+    expect(signOutButton, findsNothing);
+    expect(find.byTooltip('Close search'), findsOneWidget);
+    expect(filterButton, findsOneWidget);
+  });
+
+  testWidgets('status and location filter drawer narrows the patient list', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await _pumpApp(
+      tester,
+      FakePatientRepository(
+        patients: [
+          testPatient(
+            patientId: 'HPT-TEST01',
+            name: 'Test Patient 01',
+            location: 'ward-a',
+            status: PatientStatus.inTreatment,
+          ),
+          testPatient(
+            patientId: 'HPT-TEST02',
+            name: 'Test Patient 02',
+            location: 'radiology',
+            status: PatientStatus.discharged,
+          ),
+          testPatient(
+            patientId: 'HPT-TEST03',
+            name: 'Test Patient 03',
+            location: 'ward-a',
+            status: PatientStatus.discharged,
+          ),
+        ],
+      ),
+    );
+
+    // Open filter bottom drawer
+    await tester.tap(find.byTooltip('Filter patients'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Filters'), findsOneWidget);
+    expect(find.text('Status'), findsOneWidget);
+    expect(find.text('Location'), findsOneWidget);
+    expect(find.text('All'), findsNothing);
+
+    // Multi-select Status -> Discharged and In Treatment
+    await tester.tap(find.widgetWithText(FilterChip, 'Discharged'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilterChip, 'In Treatment'));
+    await tester.pumpAndSettle();
+
+    // Filter by Location -> Ward A
+    await tester.tap(find.widgetWithText(FilterChip, 'Ward A'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Test Patient 01'), findsOneWidget);
+    expect(find.text('Test Patient 02'), findsNothing);
+    expect(find.text('Test Patient 03'), findsOneWidget);
+
+    // Reopen drawer while searching and clear filters
+    await tester.tap(find.byType(TextField));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Filter patients'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Clear'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Test Patient 01'), findsOneWidget);
+    expect(find.text('Test Patient 02'), findsOneWidget);
+    expect(find.text('Test Patient 03'), findsOneWidget);
+  });
+
+  testWidgets('Scan NFC tag tile is disabled when NFC is not supported', (
+    tester,
+  ) async {
+    const nfcChannel = MethodChannel('flutter_nfc_kit/method');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(nfcChannel, (call) async {
+          if (call.method == 'getNFCAvailability') {
+            return 'not_supported';
+          }
+          return null;
+        });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(nfcChannel, null);
+    });
+
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await _pumpApp(tester, FakePatientRepository(patients: [testPatient()]));
+
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your device does not support NFC.'), findsOneWidget);
+
+    await tester.tap(find.text('Scan NFC tag'));
+    await tester.pumpAndSettle();
+
+    // Tile is disabled, so the bottom sheet stays open.
+    expect(find.text('Find or scan patient'), findsOneWidget);
   });
 }
