@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ndef/ndef.dart' as ndef;
 
+import 'pid_validator.dart';
+
 class NfcWorker extends StatelessWidget {
   const NfcWorker({super.key});
 
@@ -62,20 +64,22 @@ class NfcWorker extends StatelessWidget {
         for (var record in await FlutterNfcKit.readNDEFRecords(cached: false)) {
           if (record is ndef.TextRecord && (record.text?.isNotEmpty ?? false)) {
             debugPrint('[NFC] Text Record: ${record.text}');
-            final pid = record.text!.trim().toUpperCase();
-            if (pid.startsWith('HPT-')) {
-              debugPrint('[NFC] $pid is valid!');
+            final pid = parsePID(record.text!);
+            if (pid != null) {
+              debugPrint('[NFC] Parsed PID: $pid');
               patientID = pid;
               break;
             }
+            debugPrint('[NFC] Not a valid patient ID.');
           } else if (record is ndef.UriRecord && (record.content?.isNotEmpty ?? false)) {
             debugPrint('[NFC] URI Record: ${record.content}');
-            final pid = record.content!.trim().toUpperCase();
-            if (pid.startsWith('HPT-')) {
-              debugPrint('[NFC] $pid is valid!');
+            final pid = parsePID(record.content!);
+            if (pid != null) {
+              debugPrint('[NFC] Parsed PID: $pid');
               patientID = pid;
               break;
             }
+            debugPrint('[NFC] Not a valid patient ID.');
           } else {
             debugPrint('[NFC] Unsupported record type: ${record.runtimeType}');
           }
