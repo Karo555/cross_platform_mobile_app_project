@@ -3,6 +3,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../pid_validator.dart';
+
 /// Scans a patient wristband or chart QR code and opens the matching patient.
 class ScannerScreen extends StatefulWidget {
   const ScannerScreen({super.key});
@@ -21,8 +23,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
           hint: 'Align the code within the frame.',
           showResult: false,
           check: (code) async {
-            final pid = code.text.trim().toUpperCase();
-            if (pid.startsWith('HPT-')) {
+            final pid = code.text;
+            if (isValidPID(pid)) {
               debugPrint('[Scanner] $pid is valid!');
               context.pushReplacement('/patients/$pid');
               return const ScanVerdict.accept();

@@ -5,6 +5,8 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:ndef/ndef.dart' as ndef;
 
+import 'pid_validator.dart';
+
 class NfcWorker extends StatelessWidget {
   const NfcWorker({super.key});
 
@@ -61,17 +63,17 @@ class NfcWorker extends StatelessWidget {
       if (tag.ndefAvailable ?? false) {
         for (var record in await FlutterNfcKit.readNDEFRecords(cached: false)) {
           if (record is ndef.TextRecord && (record.text?.isNotEmpty ?? false)) {
-            debugPrint('[NFC] Text Record: ${record.text}');
-            final pid = record.text!.trim().toUpperCase();
-            if (pid.startsWith('HPT-')) {
+            final pid = record.text!;
+            debugPrint('[NFC] Text Record: $pid');
+            if (isValidPID(pid)) {
               debugPrint('[NFC] $pid is valid!');
               patientID = pid;
               break;
             }
           } else if (record is ndef.UriRecord && (record.content?.isNotEmpty ?? false)) {
-            debugPrint('[NFC] URI Record: ${record.content}');
-            final pid = record.content!.trim().toUpperCase();
-            if (pid.startsWith('HPT-')) {
+            final pid = record.content!;
+            debugPrint('[NFC] URI Record: $pid');
+            if (isValidPID(pid)) {
               debugPrint('[NFC] $pid is valid!');
               patientID = pid;
               break;
