@@ -20,6 +20,11 @@ class PatientListScreen extends ConsumerWidget {
         title: const Text('Patients'),
         actions: [
           IconButton(
+            tooltip: 'Dashboard',
+            icon: const Icon(Icons.dashboard_outlined),
+            onPressed: () => context.push('/dashboard'),
+          ),
+          IconButton(
             tooltip: 'Departments',
             icon: const Icon(Icons.local_hospital_outlined),
             onPressed: () => context.push('/departments'),
