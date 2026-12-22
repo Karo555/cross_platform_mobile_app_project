@@ -1,0 +1,29 @@
+{
+  "note": "Trained on synthetic data only. Not for real decisions.",
+  "seed": 87,
+  "model": {
+    "departmentMinutes": {
+      "ward-a": 14.13,
+      "ward-b": 25.48,
+      "icu": 31.37,
+      "surgery": 57.92
+    },
+    "minutesPerPatient": 14.2,
+    "nightMinutes": 25.11,
+    "maxPatients": 12
+  },
+  "testErrorMinutes": {
+    "model": {
+      "mae": 26.71,
+      "rmse": 34.7
+    },
+    "departmentAverage": {
+      "mae": 52.08,
+      "rmse": 63.43
+    },
+    "overallAverage": {
+      "mae": 52.01,
+      "rmse": 64.44
+    }
+  }
+}
