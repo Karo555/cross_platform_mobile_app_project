@@ -111,11 +111,11 @@ A retry after a lost response must not look like a conflict, so check in this or
 
 | Query | Used by | Index |
 |---|---|---|
-| All `patients`, ordered by `name` | Patient list (#26), patients per department (#86) | Automatic, single field |
+| All `patients`, ordered by `name` | Patient list (#26), patients per department (#86), dashboard (#88) | Automatic, single field |
 | `history` of one patient, ordered by `timestamp` descending | Movement history (#24) | Automatic, single field |
-| All `locations` | Transfer flow (#21), patients per department (#86) | None |
+| All `locations` | Transfer flow (#21), patients per department (#86), dashboard (#88) | None |
 
-The patients per department (#86) are counted in the app from the patient list, so no counter has to be stored or kept in step. Discharged patients are not counted.
+The patients per department (#86) and the dashboard numbers (#88) are counted in the app from the patient list, so no counter has to be stored or kept in step. Discharged patients are not counted.
 
 Search and filters (#27) run in the app on the patient list it already has. Firestore has no case-insensitive search, and the list is about 15 patients. If #27 moves filtering to the server, add its composite indexes to this file.
 
