@@ -13,6 +13,7 @@ import 'package:patient_tracker/data/repositories/auth_repository.dart';
 import 'package:patient_tracker/data/repositories/patient_repository.dart';
 import 'package:patient_tracker/features/auth/screens/login_screen.dart';
 import 'package:patient_tracker/features/auth/screens/no_access_screen.dart';
+import 'package:patient_tracker/features/patients/screens/departments_screen.dart';
 import 'package:patient_tracker/features/patients/screens/history_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_details_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_list_screen.dart';
@@ -260,6 +261,14 @@ final _screens = <_Screen>[
         patients: FakePatientRepository()..failOnListen = true,
       );
       expect(find.byType(ErrorState), findsOneWidget);
+    },
+  ),
+  (
+    name: 'departments',
+    open: (tester) async {
+      await _pumpApp(tester);
+      await _tap(tester, find.byTooltip('Departments'));
+      expect(find.byType(DepartmentsScreen), findsOneWidget);
     },
   ),
   (
