@@ -10,7 +10,10 @@ import '../../firebase_options.dart';
 /// Set it with `--dart-define=EMULATOR_HOST=<address>`:
 /// - Android emulator: `10.0.2.2` (the default), which is the PC from inside
 ///   the emulator
-/// - Physical phone: the PC's Wi-Fi IP address, for example `192.168.1.20`
+/// - Physical phone over Wi-Fi: the PC's IP address, for example
+///   `192.168.1.20`
+/// - Android phone over USB: `localhost`, after `adb reverse` for both ports
+///   (docs/devices.md)
 /// - iOS simulator: `localhost`
 const _emulatorHost = String.fromEnvironment(
   'EMULATOR_HOST',
@@ -29,7 +32,20 @@ Future<void> initFirebase() async {
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
 
   if (kDebugMode && _useEmulator) {
-    await FirebaseAuth.instance.useAuthEmulator(_emulatorHost, 9099);
-    FirebaseFirestore.instance.useFirestoreEmulator(_emulatorHost, 8080);
+    // `automaticHostMapping: false`: by default FlutterFire turns `localhost`
+    // into `10.0.2.2` on Android. That address only exists inside the Android
+    // emulator, so a real phone using `adb reverse` + `localhost` could never
+    // connect (#99). The host is used exactly as given; the Android emulator
+    // still works, because 10.0.2.2 is already the default above.
+    await FirebaseAuth.instance.useAuthEmulator(
+      _emulatorHost,
+      9099,
+      automaticHostMapping: false,
+    );
+    FirebaseFirestore.instance.useFirestoreEmulator(
+      _emulatorHost,
+      8080,
+      automaticHostMapping: false,
+    );
   }
 }
