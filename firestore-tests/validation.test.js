@@ -13,7 +13,8 @@ import {
 } from '@firebase/rules-unit-testing';
 import { Timestamp, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 
-import { nurseTransfer } from './transfer_helper.js';
+import { seedStats } from './stats_helper.js';
+import { doctorStatusChange, nurseTransfer } from './transfer_helper.js';
 
 let env;
 
@@ -50,6 +51,7 @@ beforeEach(async () => {
     await setDoc(doc(db, patient), { patientId: 'HPT-000001', ...data });
     // Existing document whose ID does not match the format.
     await setDoc(doc(db, badIdPatient), { patientId: 'not-a-valid-id', ...data });
+    await seedStats(db, [data, data]);
     await setDoc(doc(db, 'locations/icu'), { name: 'ICU' });
     await setDoc(doc(db, 'locations/ward-a'), { name: 'Ward A' });
     await setDoc(doc(db, 'users/nurse1'), { displayName: 'Nora Nurse', role: 'nurse' });
@@ -84,13 +86,15 @@ describe('status must be one of the four', () => {
       const from = ok === 'Admitted' ? 'Discharged' : 'Admitted';
       await env.withSecurityRulesDisabled((ctx) =>
         updateDoc(doc(ctx.firestore(), patient), { status: from }));
-      await assertSucceeds(updateDoc(doc(doctor(), patient), statusChange({ status: ok })));
+      await assertSucceeds(doctorStatusChange(doctor(), patient, statusChange({ status: ok }), {
+        before: { currentLocation: 'ward-a', status: from },
+      }));
     });
   }
 
   for (const bad of ['discharged', 'Dead', 'In treatment', '', 'ICU']) {
     test(`"${bad}" is rejected`, async () => {
-      await assertFails(updateDoc(doc(doctor(), patient), statusChange({ status: bad })));
+      await assertFails(doctorStatusChange(doctor(), patient, statusChange({ status: bad })));
     });
   }
 });
@@ -105,15 +109,15 @@ describe('timestamps must be server time', () => {
   });
 
   test('nurse: leaving the timestamps out is rejected', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), { currentLocation: 'icu', version: 2 }));
+    await assertFails(doctorStatusChange(nurse(), patient, { currentLocation: 'icu', version: 2 }));
   });
 
   test('doctor: client-made lastUpdated is rejected', async () => {
-    await assertFails(updateDoc(doc(doctor(), patient), statusChange({ lastUpdated: clientTime() })));
+    await assertFails(doctorStatusChange(doctor(), patient, statusChange({ lastUpdated: clientTime() })));
   });
 
   test('doctor: leaving lastUpdated out is rejected', async () => {
-    await assertFails(updateDoc(doc(doctor(), patient), { status: 'In Treatment', version: 2 }));
+    await assertFails(doctorStatusChange(doctor(), patient, { status: 'In Treatment', version: 2 }));
   });
 });
 
@@ -123,6 +127,6 @@ describe('patient ID must match the format', () => {
   });
 
   test('doctor cannot change the status of a patient with a malformed ID', async () => {
-    await assertFails(updateDoc(doc(doctor(), badIdPatient), statusChange()));
+    await assertFails(doctorStatusChange(doctor(), badIdPatient, statusChange()));
   });
 });
