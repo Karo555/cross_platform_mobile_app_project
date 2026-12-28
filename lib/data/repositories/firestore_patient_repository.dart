@@ -18,6 +18,11 @@ import 'patient_repository.dart';
 /// made offline fails instead of being queued (#32). It also means that
 /// snapshots never carry a server timestamp that is still pending, so every
 /// timestamp field can be read as required.
+///
+/// Every write also updates the hospital totals in `stats/hospital` (#92),
+/// which receptionists see instead of patient records. The rules reject a
+/// patient change without the matching totals update, and the other way
+/// round.
 class FirestorePatientRepository implements PatientRepository {
   FirestorePatientRepository(this._db, {required this._currentUid});
 
@@ -29,6 +34,30 @@ class FirestorePatientRepository implements PatientRepository {
 
   CollectionReference<Map<String, dynamic>> get _patients =>
       _db.collection('patients');
+
+  DocumentReference<Map<String, dynamic>> get _stats =>
+      _db.collection('stats').doc('hospital');
+
+  /// Adds the totals update for one patient change to [transaction]. An
+  /// update, not a set: if the seed never wrote the totals, the change fails
+  /// instead of creating half of them.
+  void _updateStats(
+    Transaction transaction, {
+    required String patientId,
+    required int newVersion,
+    required PatientCount before,
+    required PatientCount after,
+  }) {
+    transaction.update(
+      _stats,
+      statsUpdate(
+        patientId: patientId,
+        newVersion: newVersion,
+        before: before,
+        after: after,
+      ),
+    );
+  }
 
   @override
   Stream<List<Patient>> watchPatients() => _patients
@@ -118,6 +147,7 @@ class FirestorePatientRepository implements PatientRepository {
       }
       // Someone changed the patient after the doctor confirmed (#35).
       if (version != expectedVersion) throw const PatientConflict();
+      final before = _countOf(doc);
       // The fields listed for a status change in docs/schema.md. The
       // location and locationUpdatedAt stay as they are.
       transaction.update(ref, {
@@ -125,6 +155,13 @@ class FirestorePatientRepository implements PatientRepository {
         'lastUpdated': FieldValue.serverTimestamp(),
         'version': version + 1,
       });
+      _updateStats(
+        transaction,
+        patientId: patientId,
+        newVersion: version + 1,
+        before: before,
+        after: (location: before.location, status: status.value),
+      );
     });
   }
 
@@ -177,10 +214,8 @@ class FirestorePatientRepository implements PatientRepository {
 
       // Read inside the transaction, not taken from the screen: this is
       // where the patient really is right now.
-      final fromLocation = patient.data()?['currentLocation'];
-      if (fromLocation is! String) {
-        throw FormatException('Patient $patientId has no valid location');
-      }
+      final before = _countOf(patient);
+      final fromLocation = before.location;
       // The rules require updatedByName to equal users/{uid}.displayName.
       final displayName = (await transaction.get(userRef))
           .data()?['displayName'];
@@ -207,8 +242,71 @@ class FirestorePatientRepository implements PatientRepository {
           'updatedBy': uid,
           'updatedByName': displayName,
         });
+      // 4. The totals, in the same write (#92). A discharged patient stays
+      //    discharged, so only their location changes and no count moves.
+      _updateStats(
+        transaction,
+        patientId: patientId,
+        newVersion: version + 1,
+        before: before,
+        after: (location: toLocation, status: before.status),
+      );
     });
   }
+}
+
+/// Where a patient is and their status: all the totals need to know.
+typedef PatientCount = ({String location, String status});
+
+/// Reads the location and status of a patient read in a transaction.
+PatientCount _countOf(DocumentSnapshot<Map<String, dynamic>> doc) {
+  final location = doc.data()?['currentLocation'];
+  final status = doc.data()?['status'];
+  if (location is! String || status is! String) {
+    throw FormatException('Patient ${doc.id} has no valid location or status');
+  }
+  return (location: location, status: status);
+}
+
+/// The update of `stats/hospital` (#92) for one patient going from [before]
+/// to [after], for `update` in the same transaction.
+///
+/// Same rule as `firestore.rules`: discharged patients are not counted. So
+/// the patient's old department and status count one less, the new ones one
+/// more, and a count that ends up unchanged is left out. The keys are field
+/// paths such as `byStatus` > `In Treatment`, so only those counts change and
+/// a name with a space or a dash needs no escaping.
+/// `FieldValue.increment` adds to the stored number, so the app does not have
+/// to read the totals, and changes to two different patients at the same
+/// moment do not conflict. `lastChange` names this change; the rules check
+/// that it matches the patient write.
+@visibleForTesting
+Map<Object, Object> statsUpdate({
+  required String patientId,
+  required int newVersion,
+  required PatientCount before,
+  required PatientCount after,
+}) {
+  final byLocation = <String, int>{};
+  final byStatus = <String, int>{};
+  void count(PatientCount patient, int by) {
+    if (patient.status == PatientStatus.discharged.value) return;
+    byLocation.update(patient.location, (n) => n + by, ifAbsent: () => by);
+    byStatus.update(patient.status, (n) => n + by, ifAbsent: () => by);
+  }
+
+  count(before, -1);
+  count(after, 1);
+
+  return {
+    for (final (field, counts) in [
+      ('byLocation', byLocation),
+      ('byStatus', byStatus),
+    ])
+      for (final MapEntry(:key, :value) in counts.entries)
+        if (value != 0) FieldPath([field, key]): FieldValue.increment(value),
+    'lastChange': {'patientId': patientId, 'version': newVersion},
+  };
 }
 
 /// Reads a `patients/{patientId}` document. Throws [FormatException] if a

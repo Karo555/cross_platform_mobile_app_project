@@ -14,6 +14,9 @@ Only runs against the local emulators. Usage, from the project root:
     python tools/seed.py
     python tools/bypass_demo.py
 
+Every patient change also updates the hospital totals (#92), so the writes
+here do too.
+
 It moves one test patient. Exit code 0 means everything went as expected.
 """
 
@@ -82,6 +85,33 @@ def write(path, fields, server_times=(), update_only=None):
     return result
 
 
+def stats_write(before, after, version, extra=0):
+    """The totals update (#92) for one patient change, as the app sends it.
+
+    `before` and `after` are (location, status). Discharged patients are not
+    counted. `extra` adds that much more to the new department, to fake it.
+    """
+    changes = {}
+    for (location, status), by in ((before, -1), (after, 1)):
+        if status == "Discharged":
+            continue
+        for key in (f"byLocation.`{location}`", f"byStatus.`{status}`"):
+            changes[key] = changes.get(key, 0) + by
+    if extra:
+        key = f"byLocation.`{after[0]}`"
+        changes[key] = changes.get(key, 0) + extra
+    last_change = {"mapValue": {"fields": {
+        "patientId": encode(PATIENT), "version": encode(version)}}}
+    return {
+        "update": {"name": f"{DATABASE}/stats/hospital",
+                   "fields": {"lastChange": last_change}},
+        "updateMask": {"fieldPaths": ["lastChange"]},
+        "currentDocument": {"exists": True},
+        "updateTransforms": [{"fieldPath": key, "increment": encode(by)}
+                             for key, by in changes.items() if by != 0],
+    }
+
+
 def commit(token, *writes):
     """Sends all writes as one atomic commit."""
     return send(f"{FIRESTORE}:commit", {"writes": list(writes)}, token)
@@ -119,11 +149,14 @@ def main():
     other_nurse_uid, _ = sign_in("nurse2@test.local")
     doctor_uid, doctor = sign_in("doctor1@test.local")
     norole_uid, norole = sign_in("norole1@test.local")
+    _, receptionist = sign_in("receptionist1@test.local")
 
     def transfer(uid, name, entry_fields=None, patient_fields=None,
-                 fake_time=False):
-        """The two writes of a correct transfer, with optional changes."""
-        location, _, version = patient(nurse)
+                 fake_time=False, extra_count=0):
+        """The three writes of a correct transfer (patient, history entry,
+        totals), with optional changes. The totals follow the changed
+        patient, so only the changed thing is wrong."""
+        location, status, version = patient(nurse)
         destination = "icu" if location != "icu" else "er"
         event = f"bypass-{uuid.uuid4()}"
         moved = {"currentLocation": destination, "version": version + 1,
@@ -136,22 +169,28 @@ def main():
         if fake_time:  # a time made up by the client
             entry["timestamp"] = {"timestampValue": "2020-01-01T00:00:00Z"}
             times = []
+        after = (destination, moved.get("status", status))
         return event, (
             write(f"patients/{PATIENT}", moved,
                   ["locationUpdatedAt", "lastUpdated"], list(moved)),
             write(f"patients/{PATIENT}/history/{event}", entry, times),
+            stats_write((location, status), after, version + 1, extra_count),
         )
 
     def status_change():
-        _, status, version = patient(nurse)
+        """The two writes of a status change: patient and totals."""
+        location, status, version = patient(nurse)
         new = "In Treatment" if status != "In Treatment" else "Admitted"
-        return write(f"patients/{PATIENT}", {"status": new, "version": version + 1},
-                     ["lastUpdated"], ["status", "version"])
+        return (
+            write(f"patients/{PATIENT}", {"status": new, "version": version + 1},
+                  ["lastUpdated"], ["status", "version"]),
+            stats_write((location, status), (location, new), version + 1),
+        )
 
     print("\nAllowed (proves the requests themselves are correct):")
     event, writes = transfer(nurse_uid, "Nora Nurse")
     check("nurse transfers a patient", True, commit(nurse, *writes))
-    check("doctor changes a status", True, commit(doctor, status_change()))
+    check("doctor changes a status", True, commit(doctor, *status_change()))
     entry_path = f"patients/{PATIENT}/history/{event}"
 
     print("\nReading without permission:")
@@ -161,7 +200,7 @@ def main():
     check("no role: read a patient", False, send(url, token=norole))
 
     print("\nThe wrong role:")
-    check("nurse changes a status", False, commit(nurse, status_change()))
+    check("nurse changes a status", False, commit(nurse, *status_change()))
     check("doctor transfers a patient", False,
           commit(doctor, *transfer(doctor_uid, "Dana Doctor")[1]))
     check("signed out: transfer a patient", False,
@@ -173,8 +212,9 @@ def main():
             token, write(entry_path, {"toLocation": "er"}, (), ["toLocation"])))
         check(f"{who} deletes an entry", False, commit(
             token, {"delete": f"{DATABASE}/{entry_path}"}))
+    moved, _, totals = transfer(nurse_uid, "Nora Nurse")[1]
     check("nurse moves a patient without a history entry", False,
-          commit(nurse, transfer(nurse_uid, "Nora Nurse")[1][0]))
+          commit(nurse, moved, totals))
 
     print("\nGiving yourself a role:")
     check("nurse makes themselves a doctor", False, commit(
@@ -191,6 +231,25 @@ def main():
     check("nurse changes the status inside a transfer", False, commit(
         nurse, *transfer(nurse_uid, "Nora Nurse",
                          patient_fields={"status": "Discharged"})[1]))
+
+    print("\nReceptionist (#92): the totals, nothing else:")
+    stats_url = f"{FIRESTORE}/stats/hospital"
+    check("receptionist reads the totals (allowed)", True,
+          send(stats_url, token=receptionist))
+    check("receptionist reads a patient", False, send(url, token=receptionist))
+    check("receptionist transfers a patient", False,
+          commit(receptionist, *transfer(nurse_uid, "Nora Nurse")[1]))
+    check("receptionist changes the totals", False, commit(
+        receptionist, stats_write(("er", "Admitted"), ("icu", "Admitted"), 1)))
+
+    print("\nFaking the totals (#92):")
+    moved, entry, _ = transfer(nurse_uid, "Nora Nurse")[1]
+    check("nurse transfers without updating the totals", False,
+          commit(nurse, moved, entry))
+    check("nurse counts the patient twice", False, commit(
+        nurse, *transfer(nurse_uid, "Nora Nurse", extra_count=1)[1]))
+    check("nurse changes the totals without a patient change", False, commit(
+        nurse, stats_write(("er", "Admitted"), ("icu", "Admitted"), 1)))
 
     if surprises:
         sys.exit(f"\n{len(surprises)} NOT as expected: " + "; ".join(surprises))
