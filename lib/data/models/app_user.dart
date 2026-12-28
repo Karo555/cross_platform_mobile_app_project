@@ -1,8 +1,12 @@
 /// What a signed-in user is allowed to do. Comes from the `role` custom claim
 /// of the ID token and is set by a trusted process, never by the app.
+///
+/// A receptionist (#92) sees only the hospital totals on the dashboard, never
+/// patient records (docs/permissions.md).
 enum UserRole {
   nurse('Nurse'),
-  doctor('Doctor');
+  doctor('Doctor'),
+  receptionist('Receptionist');
 
   const UserRole(this.label);
 

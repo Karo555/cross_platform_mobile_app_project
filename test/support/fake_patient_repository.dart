@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:patient_tracker/data/models/history_entry.dart';
+import 'package:patient_tracker/data/models/hospital_totals.dart';
 import 'package:patient_tracker/data/models/location.dart';
 import 'package:patient_tracker/data/models/patient.dart';
 import 'package:patient_tracker/data/repositories/patient_repository.dart';
@@ -94,6 +95,12 @@ class FakePatientRepository implements PatientRepository {
     await gate?.future;
     yield locations;
   }
+
+  /// Counted from [patients], and updated with them, like a seeded
+  /// `stats/hospital` that the rules keep in step.
+  @override
+  Stream<HospitalTotals> watchHospitalTotals() =>
+      watchPatients().map(HospitalTotals.fromPatients);
 
   /// Transfers per patient, newest first.
   final history = <String, List<HistoryEntry>>{};

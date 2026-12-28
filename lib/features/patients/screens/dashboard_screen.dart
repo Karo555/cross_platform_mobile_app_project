@@ -2,76 +2,88 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/widgets/state_views.dart';
+import '../../../data/models/app_user.dart';
+import '../../../data/models/hospital_totals.dart';
 import '../../../data/models/location.dart';
 import '../../../data/models/patient.dart';
+import '../../../data/repositories/auth_repository.dart';
 import '../../../data/repositories/patient_repository.dart';
 import '../department_counts.dart';
 import '../providers.dart';
 import '../widgets/count_tile.dart';
 
-/// Overview of the whole hospital (#88), for nurses and doctors.
+/// Overview of the whole hospital (#88), for nurses, doctors and
+/// receptionists (#92).
 ///
-/// Counted from the same live patient list as the start screen, so it needs
-/// read access to patient records. Discharged patients are not counted
-/// anywhere, so the statuses and the departments both add up to the total.
+/// Shows the hospital totals (`stats/hospital`), not patient records, so a
+/// receptionist can use it too. The rules keep the totals in step with every
+/// transfer and status change, so the numbers update by themselves.
+/// Discharged patients are not counted anywhere, so the statuses and the
+/// departments both add up to the total.
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final isReceptionist =
+        ref.watch(authStateProvider).value?.role == UserRole.receptionist;
     return Scaffold(
-      appBar: AppBar(title: const Text('Dashboard')),
+      appBar: AppBar(
+        title: const Text('Dashboard'),
+        // The dashboard is a receptionist's only screen, so they sign out
+        // here. Nurses and doctors come from the patient list, which has it.
+        actions: [
+          if (isReceptionist)
+            IconButton(
+              tooltip: 'Sign out',
+              icon: const Icon(Icons.logout),
+              onPressed: () => ref.read(authRepositoryProvider).signOut(),
+            ),
+        ],
+      ),
       body: SafeArea(child: _buildBody(ref)),
     );
   }
 
   Widget _buildBody(WidgetRef ref) {
-    final patients = ref.watch(patientsProvider);
+    final totals = ref.watch(hospitalTotalsProvider);
     final locations = ref.watch(locationsProvider);
 
     // Checked first: after an error the previous data is still readable, and
     // counts from it would look up to date.
-    if (patients.hasError || locations.hasError) {
+    if (totals.hasError || locations.hasError) {
       return ErrorState(
         message: 'Could not load the dashboard.',
         onRetry: () {
           ref
-            ..invalidate(patientsProvider)
+            ..invalidate(hospitalTotalsProvider)
             ..invalidate(locationsProvider);
         },
       );
     }
 
-    final patientList = patients.value;
+    final hospital = totals.value;
     final locationList = locations.value;
-    if (patientList == null || locationList == null) {
+    if (hospital == null || locationList == null) {
       return const LoadingState(message: 'Loading dashboard...');
     }
 
-    final current = [
-      for (final patient in patientList)
-        if (patient.status != PatientStatus.discharged) patient,
-    ];
-    if (current.isEmpty) {
+    if (hospital.total == 0) {
       return const EmptyState(
         title: 'No patients in the hospital',
         message: 'The numbers will appear here once a patient is admitted.',
         icon: Icons.people_outline,
       );
     }
-    return _Metrics(patients: current, locations: locationList);
+    return _Metrics(totals: hospital, locations: locationList);
   }
 }
 
 class _Metrics extends StatelessWidget {
-  const _Metrics({required this.patients, required this.locations});
+  const _Metrics({required this.totals, required this.locations});
 
-  /// Without discharged patients.
-  final List<Patient> patients;
+  final HospitalTotals totals;
   final List<Location> locations;
-
-  int _count(PatientStatus status) =>
-      patients.where((patient) => patient.status == status).length;
 
   @override
   Widget build(BuildContext context) {
@@ -81,7 +93,7 @@ class _Metrics extends StatelessWidget {
       children: [
         _MetricCard(
           label: 'Patients in the hospital',
-          value: patients.length,
+          value: totals.total,
           icon: Icons.people_outline,
           background: colors.primaryContainer,
           foreground: colors.onPrimaryContainer,
@@ -89,7 +101,7 @@ class _Metrics extends StatelessWidget {
         const SizedBox(height: 12),
         _MetricCard(
           label: PatientStatus.readyForDischarge.value,
-          value: _count(PatientStatus.readyForDischarge),
+          value: totals.count(PatientStatus.readyForDischarge),
           icon: Icons.task_alt,
           background: colors.tertiaryContainer,
           foreground: colors.onTertiaryContainer,
@@ -97,10 +109,10 @@ class _Metrics extends StatelessWidget {
         const _SectionTitle('By status'),
         for (final status in PatientStatus.values)
           if (status != PatientStatus.discharged)
-            CountTile(label: status.value, patients: _count(status)),
+            CountTile(label: status.value, patients: totals.count(status)),
         const _SectionTitle('By department'),
-        for (final (:location, :patients) in countPatientsByDepartment(
-          patients,
+        for (final (:location, :patients) in departmentCounts(
+          totals.byLocation,
           locations,
         ))
           CountTile(label: location.name, patients: patients),

@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/history_entry.dart';
+import '../models/hospital_totals.dart';
 import '../models/location.dart';
 import '../models/patient.dart';
 import 'auth_repository.dart';
@@ -24,6 +25,11 @@ abstract interface class PatientRepository {
   /// One patient's transfers, newest first (#24). Emits on listen and again
   /// after every new transfer. Empty if the patient was never transferred.
   Stream<List<HistoryEntry>> watchHistory(String patientId);
+
+  /// Patients per department and per status, without discharged patients
+  /// (#92). Emits on listen and again after every change. The only patient
+  /// data a receptionist may read.
+  Stream<HospitalTotals> watchHospitalTotals();
 
   /// Sets the patient's status (doctors only, #19). Changes `status`,
   /// `lastUpdated` and `version`; the location and `locationUpdatedAt` stay

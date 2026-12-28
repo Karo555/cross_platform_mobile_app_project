@@ -560,6 +560,78 @@ void main() {
     });
   });
 
+  group('watchHospitalTotals (#92)', () {
+    test('reads the counts per department and per status', () async {
+      await db.doc('stats/hospital').set({
+        'byLocation': {'ward-a': 2, 'icu': 0},
+        'byStatus': {'Admitted': 1, 'Ready for Discharge': 1},
+        'lastChange': {'patientId': 'seed', 'version': 0},
+      });
+
+      final totals = await repository.watchHospitalTotals().first;
+
+      expect(totals.byLocation, {'ward-a': 2, 'icu': 0});
+      expect(totals.byStatus, {
+        PatientStatus.admitted: 1,
+        PatientStatus.readyForDischarge: 1,
+      });
+      expect(totals.total, 2);
+    });
+
+    test('updates by itself after a transfer', () async {
+      await db.doc('stats/hospital').set({
+        'byLocation': {'ward-a': 1},
+        'byStatus': {'In Treatment': 1},
+      });
+      await patientRef().set(_patientDoc(version: 1));
+      await db.doc('users/nurse-uid-1').set({'displayName': 'Test Nurse'});
+      final seen = <Map<String, int>>[];
+      final subscription = repository.watchHospitalTotals().listen(
+        (totals) => seen.add(totals.byLocation),
+      );
+      await pumpEventQueue();
+
+      await repository.transferPatient(
+        patientId: 'HPT-TEST01',
+        toLocation: 'icu',
+        eventId: 'event-1',
+        expectedVersion: 1,
+      );
+      await pumpEventQueue();
+      await subscription.cancel();
+
+      expect(seen.last, {'ward-a': 0, 'icu': 1});
+    });
+
+    test('fails if the seed never wrote the totals', () async {
+      await db.doc('stats/hospital').delete();
+
+      await expectLater(
+        repository.watchHospitalTotals().first,
+        throwsStateError,
+      );
+    });
+
+    for (final (what, field, value) in [
+      ('a count that is not a whole number', 'byLocation', {'er': 'two'}),
+      ('an unknown status', 'byStatus', {'Asleep': 1}),
+      ('a missing map', 'byStatus', null),
+    ]) {
+      test('fails for $what instead of guessing', () async {
+        await db.doc('stats/hospital').set({
+          'byLocation': <String, int>{},
+          'byStatus': <String, int>{},
+          field: value,
+        });
+
+        await expectLater(
+          repository.watchHospitalTotals().first,
+          throwsFormatException,
+        );
+      });
+    }
+  });
+
   test('patientProvider passes on Firestore changes as they happen', () async {
     // The details screen watches this provider, so this is the path a change
     // made on another device takes to the screen (#16).

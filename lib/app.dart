@@ -21,6 +21,7 @@ const _homeRoute = '/';
 const _loadingRoute = '/loading';
 const _loginRoute = '/login';
 const _noAccessRoute = '/no-access';
+const _dashboardRoute = '/dashboard';
 
 /// The single rule that keeps users without a role out of the patient screens.
 /// Returns where to go instead of [location], or null to stay.
@@ -30,6 +31,13 @@ const _noAccessRoute = '/no-access';
 String? authRedirect(AsyncValue<AppUser?> auth, String location) {
   final required = _requiredRoute(auth);
   if (required != null) return location == required ? null : required;
+
+  // A receptionist may only see the dashboard (#92). The rules refuse them
+  // every patient record anyway; this keeps them off screens that would only
+  // show an error.
+  if (auth.value?.role == UserRole.receptionist) {
+    return location == _dashboardRoute ? null : _dashboardRoute;
+  }
 
   const authOnlyRoutes = {_loadingRoute, _loginRoute, _noAccessRoute};
   return authOnlyRoutes.contains(location) ? _homeRoute : null;
@@ -71,7 +79,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => const PatientListScreen(),
       ),
       GoRoute(
-        path: '/dashboard',
+        path: _dashboardRoute,
         builder: (context, state) => const DashboardScreen(),
       ),
       GoRoute(

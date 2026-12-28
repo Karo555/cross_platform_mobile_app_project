@@ -89,4 +89,34 @@ void main() {
       expect(UserRole.fromClaim(1), isNull);
     });
   });
+
+  group('signed in as a receptionist (#92)', () {
+    const receptionist = AsyncData<AppUser?>(
+      AppUser(uid: 'r', email: 'r@example.com', role: UserRole.receptionist),
+    );
+
+    test('the dashboard stays', () {
+      expect(authRedirect(receptionist, '/dashboard'), isNull);
+    });
+
+    test('every other route goes to the dashboard', () {
+      for (final route in [
+        '/',
+        patientRoute,
+        '$patientRoute/transfer',
+        '$patientRoute/history',
+        '/departments',
+        '/login',
+        '/loading',
+        '/no-access',
+      ]) {
+        expect(authRedirect(receptionist, route), '/dashboard', reason: route);
+      }
+    });
+  });
+
+  test('nurses still reach every patient screen', () {
+    expect(authRedirect(signedIn, '/departments'), isNull);
+    expect(authRedirect(signedIn, '/'), isNull);
+  });
 }

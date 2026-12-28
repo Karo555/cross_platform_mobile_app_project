@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/history_entry.dart';
+import '../models/hospital_totals.dart';
 import '../models/location.dart';
 import '../models/patient.dart';
 import 'patient_repository.dart';
@@ -114,6 +115,16 @@ class FirestorePatientRepository implements PatientRepository {
               List.unmodifiable(snapshot.docs.map(historyEntryFromFirestore)),
         );
   }
+
+  /// The `stats/hospital` document (#92). The seed script creates it; if it
+  /// is missing, this fails rather than showing zeros as if the hospital were
+  /// empty.
+  @override
+  Stream<HospitalTotals> watchHospitalTotals() => _stats.snapshots().map(
+    (doc) => doc.exists
+        ? hospitalTotalsFromFirestore(doc)
+        : throw StateError('No stats/hospital document. Run tools/seed.py.'),
+  );
 
   /// Runs [write] as a transaction, and once more if the rules reject it.
   ///
@@ -332,6 +343,34 @@ Patient patientFromFirestore(DocumentSnapshot<Map<String, dynamic>> doc) {
     lastUpdated: _field<Timestamp>(doc, 'lastUpdated').toDate(),
     locationUpdatedAt: _field<Timestamp>(doc, 'locationUpdatedAt').toDate(),
     version: _field<int>(doc, 'version'),
+  );
+}
+
+/// Reads the `stats/hospital` document (#92). Throws [FormatException] for a
+/// count that is not a whole number or a status the app does not know, so
+/// the dashboard shows an error instead of wrong numbers.
+@visibleForTesting
+HospitalTotals hospitalTotalsFromFirestore(
+  DocumentSnapshot<Map<String, dynamic>> doc,
+) {
+  Map<String, int> counts(String field) {
+    final map = _field<Map<String, dynamic>>(doc, field);
+    return {
+      for (final MapEntry(:key, :value) in map.entries)
+        key: value is int
+            ? value
+            : throw FormatException('$field.$key is not a whole number', value),
+    };
+  }
+
+  return HospitalTotals(
+    byLocation: counts('byLocation'),
+    byStatus: {
+      for (final MapEntry(:key, :value) in counts('byStatus').entries)
+        (PatientStatus.fromValue(key) ??
+                (throw FormatException('Unknown status in byStatus', key))):
+            value,
+    },
   );
 }
 
