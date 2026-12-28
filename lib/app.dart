@@ -10,6 +10,7 @@ import 'data/models/app_user.dart';
 import 'data/repositories/auth_repository.dart';
 import 'features/auth/screens/login_screen.dart';
 import 'features/auth/screens/no_access_screen.dart';
+import 'features/patients/screens/dashboard_screen.dart';
 import 'features/patients/screens/departments_screen.dart';
 import 'features/patients/screens/history_screen.dart';
 import 'features/patients/screens/patient_details_screen.dart';
@@ -68,6 +69,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: _homeRoute,
         builder: (context, state) => const PatientListScreen(),
+      ),
+      GoRoute(
+        path: '/dashboard',
+        builder: (context, state) => const DashboardScreen(),
       ),
       GoRoute(
         path: '/departments',
