@@ -15,6 +15,9 @@ Usage (from the project root):
 Running it again does not duplicate anything: every document has a fixed ID,
 accounts are looked up by email first, and existing patients are left as they
 are (so transfers made while testing survive) unless --reset is given.
+
+The hospital totals (stats/hospital, #92) are recounted from the patients as
+they are stored, on every run. So running it again also repairs the totals.
 """
 
 import argparse
@@ -48,6 +51,7 @@ ACCOUNTS = [
     {"email": "nurse2@test.local", "name": "Ned Nurse", "role": "nurse"},
     {"email": "doctor1@test.local", "name": "Dana Doctor", "role": "doctor"},
     {"email": "doctor2@test.local", "name": "Dev Doctor", "role": "doctor"},
+    {"email": "receptionist1@test.local", "name": "Rita Reception", "role": "receptionist"},
     {"email": "norole1@test.local", "name": "Rory Norole", "role": None},
 ]
 
@@ -182,6 +186,40 @@ def seed_patients(db, reset):
     print(f"patients: {created} {action}, {kept} already existed (kept)")
 
 
+def count_totals(patients):
+    """The hospital totals (#92) for a list of patient dicts.
+
+    Same rule as firestore.rules: discharged patients are not counted.
+    """
+    by_location = {}
+    by_status = {}
+    for patient in patients:
+        if patient["status"] == "Discharged":
+            continue
+        location = patient["currentLocation"]
+        status = patient["status"]
+        by_location[location] = by_location.get(location, 0) + 1
+        by_status[status] = by_status.get(status, 0) + 1
+    return {"byLocation": by_location, "byStatus": by_status}
+
+
+def seed_stats(db):
+    """Counts the stored patients and writes stats/hospital (#92).
+
+    Counted from Firestore, not from PATIENTS: without --reset, patients moved
+    while testing are kept where they are. After this, the totals change only
+    together with a patient change, which the rules check. Run the seed while
+    nobody is using the app, or a change made during the count is missed.
+    """
+    patients = [snapshot.to_dict() for snapshot in db.collection("patients").stream()]
+    totals = count_totals(patients)
+    # lastChange names no real patient: the seed is not a patient change.
+    totals["lastChange"] = {"patientId": "seed", "version": 0}
+    db.collection("stats").document("hospital").set(totals)
+    counted = sum(totals["byStatus"].values())
+    print(f"stats: {counted} of {len(patients)} patients counted (discharged are not)")
+
+
 def seed_accounts(db, password):
     from firebase_admin import auth
 
@@ -208,7 +246,7 @@ def seed_accounts(db, password):
         if role:
             profile["role"] = role
         db.collection("users").document(user.uid).set(profile)
-        print(f"account {account['email']:<20} {state:<8} role={role}")
+        print(f"account {account['email']:<26} {state:<8} role={role}")
 
 
 def main():
@@ -226,6 +264,7 @@ def main():
     print(f"Seeding {target}")
     seed_locations(db)
     seed_patients(db, args.reset)
+    seed_stats(db)
     seed_accounts(db, password)
     print("Done.")
 
