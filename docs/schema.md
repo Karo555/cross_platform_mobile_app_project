@@ -10,6 +10,7 @@ patients/{patientId}                current state of one patient
 patients/{patientId}/history/{eventId}   one immutable entry per transfer
 locations/{locationId}              places a patient can be in
 users/{uid}                         staff profile
+stats/hospital                      patients per department and status (#92)
 ```
 
 Rules that apply everywhere:
@@ -81,9 +82,23 @@ The document ID is the Firebase Auth `uid`. Written by the seed script (#10). Cl
 |---|---|---|---|
 | `displayName` | string | yes | Name shown in the movement history |
 | `email` | string | yes | Sign-in email |
-| `role` | string | no | `nurse` or `doctor`. Copy of the custom claim, for reference only. Missing for accounts without a role (e.g. `norole1@test.local`), so code must not assume it is there. |
+| `role` | string | no | `nurse`, `doctor` or `receptionist`. Copy of the custom claim, for reference only. Missing for accounts without a role (e.g. `norole1@test.local`), so code must not assume it is there. |
 
 **The source of truth for the role is the `role` custom claim on the ID token.** The app (`UserRole.fromClaim`) and the rules (`request.auth.token.role`) both read the claim. Any other value counts as no role and gets no access.
+
+## `stats/hospital`
+
+One document with the numbers on the dashboard (#88), so receptionists (#92) can see them without reading patient records. Written by the seed script (#10), which counts the stored patients, and then only together with a patient change ([permissions.md](permissions.md#hospital-totals-92)).
+
+| Field | Type | Required | Allowed values and meaning |
+|---|---|---|---|
+| `byLocation` | map of location ID → integer | yes | Patients in each location. A location with none may be missing or 0. |
+| `byStatus` | map of status → integer | yes | Patients with each status. Never `Discharged`. |
+| `lastChange` | map `{patientId, version}` | yes | The patient change the last update belongs to. The seed writes `{patientId: "seed", version: 0}`. |
+
+**Discharged patients are not counted anywhere,** so `byLocation` and `byStatus` both add up to the patients in the hospital.
+
+If the seed has not run, the document is missing and every transfer and status change fails, because the app updates it with `update`, not `set`. Run `tools/seed.py`; it also recounts the totals if they are ever wrong.
 
 ## What each operation writes
 
@@ -96,6 +111,7 @@ The document ID is the Firebase Auth `uid`. Written by the seed script (#10). Cl
 | `version` | + 1 | + 1 |
 | `lastEventId` | new `eventId` | unchanged |
 | New `history` document | yes, in the same atomic write | no |
+| `stats/hospital` (#92) | old department −1, new +1, in the same write | old status −1, new +1 (a discharge: also its department −1), in the same write |
 
 ### Order of checks in a transfer
 
@@ -103,7 +119,7 @@ A retry after a lost response must not look like a conflict, so check in this or
 
 1. If `history/{eventId}` already exists, the transfer already happened. Report success and write nothing (#34). If that entry has a different `toLocation`, it is not a retry, so fail instead.
 2. If `version` differs from `expectedVersion`, reject as a conflict (#35).
-3. Otherwise, write the patient update and the history entry together (#22).
+3. Otherwise, write the patient update, the history entry and the totals together (#22, #92).
 
 ## Indexes
 
@@ -111,11 +127,12 @@ A retry after a lost response must not look like a conflict, so check in this or
 
 | Query | Used by | Index |
 |---|---|---|
-| All `patients`, ordered by `name` | Patient list (#26), patients per department (#86), dashboard (#88) | Automatic, single field |
+| All `patients`, ordered by `name` | Patient list (#26), patients per department (#86) | Automatic, single field |
 | `history` of one patient, ordered by `timestamp` descending | Movement history (#24) | Automatic, single field |
 | All `locations` | Transfer flow (#21), patients per department (#86), dashboard (#88) | None |
+| `stats/hospital` | Dashboard (#88, #92) | None (one document) |
 
-The patients per department (#86) and the dashboard numbers (#88) are counted in the app from the patient list, so no counter has to be stored or kept in step. Discharged patients are not counted.
+The patients per department (#86) are counted in the app from the patient list. The dashboard (#88) reads `stats/hospital` instead, so receptionists can use it (#92). Discharged patients are not counted in either.
 
 Search and filters (#27) run in the app on the patient list it already has. Firestore has no case-insensitive search, and the list is about 15 patients. If #27 moves filtering to the server, add its composite indexes to this file.
 
