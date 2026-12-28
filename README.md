@@ -41,17 +41,62 @@ We use [`go_router`](https://pub.dev/packages/go_router), maintained by the Flut
 
 ## Development
 
+### First-time setup, in order
+
+1. Install the [prerequisites](#prerequisites).
+2. `git clone https://github.com/Karo555/cross_platform_mobile_app_project.git`, then `cd cross_platform_mobile_app_project`. Run every command in this README from that folder unless it says otherwise.
+3. `flutter pub get`
+4. Do the [Firebase setup](#firebase-setup-4). If you are not a member of our Firebase project, do [Use your own Firebase project](#use-your-own-firebase-project) as part of it.
+5. Set up Python for the [seed script](#test-data-seed-script-10).
+6. [Run the app locally](#run-the-app-locally).
+
+### Prerequisites
+
+| Tool | Version | Needed for |
+|---|---|---|
+| [Flutter](https://docs.flutter.dev/get-started/install) | 3.50.1, the version CI uses. The minimum is Dart 3.13.7 (`environment` in `pubspec.yaml`) | Everything |
+| [Node.js](https://nodejs.org) | 22 or above | Firebase CLI, rules tests |
+| Java JDK | 25 or above | Firestore emulator |
+| Python | 3.10 or above | Test data |
+| [Android Studio](https://developer.android.com/studio) with an Android SDK | current | Android |
+| Xcode, on a Mac | current | iOS |
+
+`flutter doctor` shows what is missing for Android and iOS. With another Flutter version, `flutter pub get` may change `pubspec.lock`; do not commit that change.
+
 ### Run the app locally
 
-Debug builds talk to the local Firebase emulators. `flutter run` does not start them, so use two terminals. Do the [Firebase setup](#firebase-setup-4) once first.
+Debug builds talk to the local Firebase emulators. `flutter run` does not start them, so use two terminals. Do the [first-time setup](#first-time-setup-in-order) once first.
 
 1. Terminal 1, keep it running: `firebase emulators:start --only auth,firestore`
-2. Terminal 2: `flutter pub get`, then `flutter devices` to find the device ID.
-3. Terminal 2: `flutter run -d <device-id>` with the `EMULATOR_HOST` for that device, from the table in [Point the app at the emulators](#point-the-app-at-the-emulators). A bare `flutter run` uses `10.0.2.2`, which only works from an Android emulator.
+2. Terminal 2: activate the Python venv and run `python tools/seed.py` (see [Test data](#test-data-seed-script-10)). It creates the test accounts and patients.
+3. Terminal 2: `flutter devices` to find the device ID.
+4. Terminal 2: `flutter run -d <device-id>` with the `EMULATOR_HOST` for that device, from the table in [Point the app at the emulators](#point-the-app-at-the-emulators). A bare `flutter run` uses `10.0.2.2`, which only works from an Android emulator.
+5. Sign in as `nurse1@test.local` or `doctor1@test.local`, password `test1234`.
 
-`--dart-define` values are fixed at build time, so restart the app after changing one; hot reload keeps the old value. In VS Code, `.vscode/launch.json` has a ready-made configuration for each target.
+**The app shows built-in demo patients by default, not the ones in Firestore.** To use the seeded patients, add `--dart-define=USE_FIRESTORE_DATA=true` to `flutter run`. You need it for live sync between two devices, and to see transfers in the Emulator UI. For example, on the iOS simulator:
 
-The Auth emulator starts empty and the app has no sign-up screen. To create a test account, run the end-to-end tests once with the same `EMULATOR_HOST` as the app (see [End-to-end tests](#end-to-end-tests)). They create `e2e-nurse@test.local` with password `test1234` and the `nurse` role. These exist only in the local emulator. An account you create yourself in the Emulator UI also needs a `role` custom claim (`nurse` or `doctor`), or it stops at the "no access" screen.
+```bash
+flutter run -d <device-id> --dart-define=EMULATOR_HOST=localhost --dart-define=USE_FIRESTORE_DATA=true
+```
+
+`--dart-define` values are fixed at build time, so restart the app after changing one; hot reload keeps the old value. In VS Code, `.vscode/launch.json` has a ready-made configuration for each target. They all use the demo patients.
+
+The Auth emulator starts empty and the app has no sign-up screen, so seed again after every emulator restart. An account you create yourself in the Emulator UI also needs a `role` custom claim (`nurse` or `doctor`), or it stops at the "no access" screen.
+
+### Run on an iPhone
+
+This needs a Mac with Xcode. The simulator needs no signing; a real iPhone does:
+
+1. Open `ios/Runner.xcworkspace` in Xcode, not `Runner.xcodeproj`.
+2. Under Runner > Signing & Capabilities, tick "Automatically manage signing" and choose your team. If Xcode says the bundle ID is not available, someone else's team has registered it: use your own ID, and generate the Firebase config files again with it.
+3. On the iPhone, turn on Developer Mode (Settings > Privacy & Security). With a free Apple account, also trust the developer under Settings > General > VPN & Device Management after the first install.
+4. Connect the iPhone and the Mac to the same Wi-Fi, and run the app with the Mac's IP as `EMULATOR_HOST` (see [Point the app at the emulators](#point-the-app-at-the-emulators)).
+
+Do not commit the team or bundle ID that Xcode writes to `project.pbxproj`.
+
+NFC on iOS also needs the *Near Field Communication Tag Reading* capability, which requires a paid Apple Developer account (#5). QR codes work without it once scanning is merged (#13, #14).
+
+For Android phones, see [docs/devices.md](docs/devices.md).
 
 ### Checks
 
@@ -80,11 +125,12 @@ CI runs these on an Android emulator in the `integration-test` job (#38). iOS ne
 Firebase project: `patient-tracker-cpma` (Spark plan). During development the app talks to the **local Firebase Emulator Suite**, never to real data.
 
 ### One-time install
-1. [Node.js](https://nodejs.org) (LTS), then `npm install -g firebase-tools`
-2. Java JDK 25 or above (the Firestore emulator needs it, and firebase-tools rejects anything below 21): `java -version` must work
-3. `firebase login` (ask Akash to add you to the project)
-4. FlutterFire CLI: `dart pub global activate flutterfire_cli`
-5. `cd functions` then `npm install`
+1. `npm install -g firebase-tools`
+2. `java -version` must show 25 or above (firebase-tools rejects anything below 21)
+3. `firebase login`. Ask Akash to add you to the project, or [use your own](#use-your-own-firebase-project).
+4. FlutterFire CLI: `dart pub global activate flutterfire_cli`. If the terminal does not find `flutterfire` afterwards, add the folder that this command prints to your `PATH`.
+5. On a Mac: `gem install xcodeproj`, which FlutterFire needs for iOS. This fails with the old Ruby that comes with macOS. Install a newer one with `brew install ruby` and put it first in your `PATH`.
+6. Only for the Functions emulator, which nothing uses yet: `npm install` in `functions/`
 
 On Windows, if PowerShell says running scripts is disabled, use `firebase.cmd` instead of `firebase`.
 
@@ -97,13 +143,36 @@ flutterfire configure --project=patient-tracker-cpma --platforms=android,ios,web
 
 If your copy of `lib/firebase_options.dart` was generated before web support was added (#68), run the command again. Otherwise the app throws `UnsupportedError` in the browser.
 
+The command also rewrites `firebase.json` on one line. Unless you changed the project on purpose, undo that with `git checkout firebase.json`.
+
 The iOS plist is only written on a Mac. CI uses the fake `lib/firebase_options.example.dart` instead (see `.github/workflows/ci.yml`).
+
+### Use your own Firebase project
+Skip this if you are a member of `patient-tracker-cpma`.
+
+1. Create a project in the [Firebase console](https://console.firebase.google.com). The free Spark plan is enough.
+2. Replace `patient-tracker-cpma` with your project ID in these files. They must all match, or accounts and data end up in different projects:
+   - `.firebaserc`
+   - `tools/seed.py`
+   - `tools/bypass_demo.py`
+   - `integration_test/support/emulator.dart`
+3. Run the `flutterfire configure` command above with `--project=<your project ID>`. Keep its changes to `firebase.json`.
+
+That is all the local emulators need. To also use the real project from the app:
+
+4. In the console, under Authentication, turn on the **Email/Password** sign-in method.
+5. Under Firestore Database, create the `(default)` database in **production mode**.
+6. Deploy the security rules: `firebase deploy --only firestore:rules`. There are no indexes to deploy ([docs/schema.md](docs/schema.md#indexes)) and no functions: the app does not use any, and the Spark plan cannot deploy them.
+7. Create a service account key (Project settings > Service accounts) and seed with `--cloud`, see [Test data](#test-data-seed-script-10).
+8. Run the app with `--dart-define=USE_EMULATOR=false --dart-define=USE_FIRESTORE_DATA=true`.
+
+Do not commit these changes to this repository.
 
 ### Run the emulators
 ```bash
 firebase emulators:start --only auth,firestore
 ```
-Auth `9099`, Firestore `8080`, Emulator UI at http://localhost:4000. Rules come from `firestore.rules`. Run `firebase emulators:start` without `--only` if you also need the Functions emulator (`5001`).
+Auth `9099`, Firestore `8080`, Emulator UI at http://localhost:4000. Rules come from `firestore.rules`. Run `firebase emulators:start` without `--only` if you also need the Functions emulator (`5001`); run `npm install` in `functions/` first.
 
 ### Security-rules tests
 `firestore-tests/` checks `firestore.rules` against the Firestore emulator: each test acts as a nurse, a doctor, a user without a role, or someone not signed in, and checks that Firestore allows or rejects the request. Run them before every PR that touches the rules:
@@ -141,7 +210,7 @@ If the login screen says **"No connection. Check your network and try again."**:
 2. Check that `EMULATOR_HOST` matches the device, as in the table above.
 3. Over Wi-Fi, check that the firewall lets the phone reach ports `9099` and `8080` on the PC.
 
-Add `--dart-define=USE_EMULATOR=false` only to use the real Firebase project on purpose. It needs a network connection and a real account in the project.
+Add `--dart-define=USE_EMULATOR=false` only to use the real Firebase project on purpose. It needs a network connection and a real account in the project. Release and profile builds always use the real project.
 
 ## Test data: seed script (#10)
 
@@ -149,12 +218,8 @@ Add `--dart-define=USE_EMULATOR=false` only to use the real Firebase project on 
 
 One-time setup (Python 3.10+):
 
-```bash
-python -m venv tools/.venv
-pip install -r tools/requirements.txt   # after activating, see below
-```
-
-Activate the venv first, depending on your shell:
+1. Create the venv: `python -m venv tools/.venv` (on macOS and Linux: `python3 -m venv tools/.venv`)
+2. Activate it, depending on your shell. Do this again in every new terminal:
 
 | Shell | Command |
 |---|---|
@@ -163,7 +228,9 @@ Activate the venv first, depending on your shell:
 | Git Bash | `source tools/.venv/Scripts/activate` |
 | macOS / Linux | `source tools/.venv/bin/activate` |
 
-With the emulators running (`firebase emulators:start`):
+3. Install the packages: `pip install -r tools/requirements.txt`
+
+With the emulators running (`firebase emulators:start --only auth,firestore`):
 
 ```bash
 python tools/seed.py            # safe to run again: nothing is duplicated
@@ -180,4 +247,4 @@ Test accounts (emulator only, password `test1234`):
 
 The emulator forgets everything when it stops, so run the script again after each restart.
 
-`--cloud` seeds the real project. Only Akash runs it: it needs a service account key in `GOOGLE_APPLICATION_CREDENTIALS` (never commit the key file), a `SEED_PASSWORD` of at least 12 characters, and you type the project ID to confirm.
+`--cloud` seeds the real project. For `patient-tracker-cpma`, only Akash runs it. It needs a service account key in `GOOGLE_APPLICATION_CREDENTIALS` (never commit the key file), a `SEED_PASSWORD` of at least 12 characters, and you type the project ID to confirm.
