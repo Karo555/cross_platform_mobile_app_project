@@ -5,6 +5,7 @@ import '../../../core/widgets/state_views.dart';
 import '../../../data/repositories/patient_repository.dart';
 import '../department_counts.dart';
 import '../providers.dart';
+import '../widgets/count_tile.dart';
 
 /// How many patients are in each department (#86). Counted from the same live
 /// patient list as the start screen, so a transfer or status change shows up
@@ -70,19 +71,7 @@ class DepartmentsScreen extends ConsumerWidget {
           );
         }
         final (:location, :patients) = departments[index - 1];
-        // Screen readers announce the name and the count as one item.
-        return MergeSemantics(
-          child: ListTile(
-            title: Text(location.name),
-            trailing: Text(
-              '$patients',
-              semanticsLabel: patients == 1
-                  ? '1 patient'
-                  : '$patients patients',
-              style: theme.textTheme.titleLarge,
-            ),
-          ),
-        );
+        return CountTile(label: location.name, patients: patients);
       },
     );
   }
