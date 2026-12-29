@@ -14,7 +14,8 @@ import {
 } from '@firebase/rules-unit-testing';
 import { deleteDoc, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 
-import { nurseTransfer } from './transfer_helper.js';
+import { seedStats } from './stats_helper.js';
+import { doctorStatusChange, nurseTransfer } from './transfer_helper.js';
 
 let env;
 
@@ -27,8 +28,9 @@ const wrongRole = () => env.authenticatedContext('admin1', { role: 'admin' }).fi
 const patient = 'patients/HPT-TEST01';
 const history = 'patients/HPT-TEST01/history/event-1';
 
-// A doctor's status change as the app sends it. Nurse transfers use
-// nurseTransfer() from transfer_helper.js (patient + history entry).
+// A doctor's status change as the app sends it, for doctorStatusChange().
+// Nurse transfers use nurseTransfer(). Both are in transfer_helper.js and
+// also update the totals (#92).
 const statusChange = () => ({
   status: 'In Treatment',
   lastUpdated: serverTimestamp(),
@@ -55,6 +57,7 @@ async function seed(testEnv) {
       currentLocation: 'ward-a', status: 'Admitted', version: 1,
     });
     await setDoc(doc(db, history), { fromLocation: 'er', toLocation: 'ward-a' });
+    await seedStats(db, [{ currentLocation: 'ward-a', status: 'Admitted' }]);
     // Transfers must go to a known location since #18.
     await setDoc(doc(db, 'locations/icu'), { name: 'ICU' });
     await setDoc(doc(db, 'users/nurse1'), { displayName: 'Nora Nurse', role: 'nurse' });
@@ -70,7 +73,7 @@ describe('nurse: may update the location only', () => {
   });
 
   test('cannot change the status', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), statusChange()));
+    await assertFails(doctorStatusChange(nurse(), patient, statusChange()));
   });
 
   test('cannot sneak a status change into a transfer', async () => {
@@ -84,13 +87,13 @@ describe('nurse: may update the location only', () => {
   }
 
   test('cannot write without changing the location', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), { lastUpdated: serverTimestamp(), version: 2 }));
+    await assertFails(doctorStatusChange(nurse(), patient, { lastUpdated: serverTimestamp(), version: 2 }));
   });
 });
 
 describe('doctor: may update the status only', () => {
   test('can change the status', async () => {
-    await assertSucceeds(updateDoc(doc(doctor(), patient), statusChange()));
+    await assertSucceeds(doctorStatusChange(doctor(), patient, statusChange()));
   });
 
   test('cannot transfer a patient', async () => {
@@ -127,12 +130,12 @@ describe('doctor: may update the status only', () => {
   }
 
   test('cannot sneak a location change into a status change', async () => {
-    await assertFails(updateDoc(doc(doctor(), patient), { ...statusChange(), currentLocation: 'icu' }));
+    await assertFails(doctorStatusChange(doctor(), patient, { ...statusChange(), currentLocation: 'icu' }));
   });
 
   for (const field of ['name', 'age', 'condition', 'patientId', 'locationUpdatedAt']) {
     test(`cannot change ${field} in a status change`, async () => {
-      await assertFails(updateDoc(doc(doctor(), patient), { ...statusChange(), [field]: 'X' }));
+      await assertFails(doctorStatusChange(doctor(), patient, { ...statusChange(), [field]: 'X' }));
     });
   }
 });
@@ -143,7 +146,7 @@ describe('no role, unknown role or signed out: no writes at all', () => {
       await assertFails(nurseTransfer(db(), patient));
     });
     test(`${who} cannot change the status`, async () => {
-      await assertFails(updateDoc(doc(db(), patient), statusChange()));
+      await assertFails(doctorStatusChange(db(), patient, statusChange()));
     });
   }
 });

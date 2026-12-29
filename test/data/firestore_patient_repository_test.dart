@@ -77,12 +77,17 @@ void main() {
   late FakeFirebaseFirestore db;
   late FirestorePatientRepository repository;
 
-  setUp(() {
+  setUp(() async {
     db = FakeFirebaseFirestore();
     repository = FirestorePatientRepository(
       db,
       currentUid: () => 'nurse-uid-1',
     );
+    // Every write also updates the totals (#92), which the seed creates.
+    await db.doc('stats/hospital').set({
+      'byLocation': <String, int>{},
+      'byStatus': <String, int>{},
+    });
   });
 
   DocumentReference<Map<String, dynamic>> patientRef([
@@ -423,6 +428,208 @@ void main() {
       await expectLater(transfer(), throwsA(isA<FirebaseException>()));
       expect(denied.transactions, 2);
     });
+  });
+
+  group('hospital totals (#92)', () {
+    // HPT-TEST01 in ward-a, In Treatment, plus two others not in this test.
+    setUp(() async {
+      await db.doc('stats/hospital').set({
+        'byLocation': {'ward-a': 2, 'icu': 1},
+        'byStatus': {'In Treatment': 2, 'Admitted': 1},
+        'lastChange': {'patientId': 'seed', 'version': 0},
+      });
+      await db.doc('users/nurse-uid-1').set({'displayName': 'Test Nurse'});
+    });
+
+    Future<Map<String, dynamic>> stats() async =>
+        (await db.doc('stats/hospital').get()).data()!;
+
+    test(
+      'a transfer moves one count from the old to the new department',
+      () async {
+        await patientRef().set(_patientDoc(version: 3));
+
+        await repository.transferPatient(
+          patientId: 'HPT-TEST01',
+          toLocation: 'icu',
+          eventId: 'event-1',
+          expectedVersion: 3,
+        );
+
+        expect(await stats(), {
+          'byLocation': {'ward-a': 1, 'icu': 2},
+          'byStatus': {'In Treatment': 2, 'Admitted': 1},
+          'lastChange': {'patientId': 'HPT-TEST01', 'version': 4},
+        });
+      },
+    );
+
+    test('a status change moves one count between statuses', () async {
+      await patientRef().set(_patientDoc(version: 3));
+
+      await repository.changeStatus(
+        'HPT-TEST01',
+        PatientStatus.readyForDischarge,
+        expectedVersion: 3,
+      );
+
+      final totals = await stats();
+      expect(totals['byLocation'], {'ward-a': 2, 'icu': 1});
+      expect(totals['byStatus'], {
+        'In Treatment': 1,
+        'Admitted': 1,
+        'Ready for Discharge': 1,
+      });
+      expect(totals['lastChange'], {'patientId': 'HPT-TEST01', 'version': 4});
+    });
+
+    test('a discharge removes the patient from both totals', () async {
+      await patientRef().set(_patientDoc(version: 3));
+
+      await repository.changeStatus(
+        'HPT-TEST01',
+        PatientStatus.discharged,
+        expectedVersion: 3,
+      );
+
+      final totals = await stats();
+      expect(totals['byLocation'], {'ward-a': 1, 'icu': 1});
+      expect(totals['byStatus'], {'In Treatment': 1, 'Admitted': 1});
+    });
+
+    test('re-admitting a discharged patient counts them again', () async {
+      await patientRef().set(_patientDoc(status: 'Discharged', version: 3));
+
+      await repository.changeStatus(
+        'HPT-TEST01',
+        PatientStatus.admitted,
+        expectedVersion: 3,
+      );
+
+      final totals = await stats();
+      expect(totals['byLocation'], {'ward-a': 3, 'icu': 1});
+      expect(totals['byStatus'], {'In Treatment': 2, 'Admitted': 2});
+    });
+
+    test('moving a discharged patient changes no count', () async {
+      await patientRef().set(_patientDoc(status: 'Discharged', version: 3));
+
+      await repository.transferPatient(
+        patientId: 'HPT-TEST01',
+        toLocation: 'icu',
+        eventId: 'event-1',
+        expectedVersion: 3,
+      );
+
+      expect(await stats(), {
+        'byLocation': {'ward-a': 2, 'icu': 1},
+        'byStatus': {'In Treatment': 2, 'Admitted': 1},
+        'lastChange': {'patientId': 'HPT-TEST01', 'version': 4},
+      });
+    });
+
+    test('a stale change leaves the totals alone', () async {
+      await patientRef().set(_patientDoc(version: 3));
+      final totalsBefore = await stats();
+
+      await expectLater(
+        repository.changeStatus(
+          'HPT-TEST01',
+          PatientStatus.discharged,
+          expectedVersion: 2,
+        ),
+        throwsA(isA<PatientConflict>()),
+      );
+
+      expect(await stats(), totalsBefore);
+    });
+
+    test('a retried transfer is not counted twice', () async {
+      await patientRef().set(_patientDoc(version: 3));
+      Future<void> transfer() => repository.transferPatient(
+        patientId: 'HPT-TEST01',
+        toLocation: 'icu',
+        eventId: 'event-1',
+        expectedVersion: 3,
+      );
+
+      await transfer();
+      await transfer();
+
+      expect((await stats())['byLocation'], {'ward-a': 1, 'icu': 2});
+    });
+  });
+
+  group('watchHospitalTotals (#92)', () {
+    test('reads the counts per department and per status', () async {
+      await db.doc('stats/hospital').set({
+        'byLocation': {'ward-a': 2, 'icu': 0},
+        'byStatus': {'Admitted': 1, 'Ready for Discharge': 1},
+        'lastChange': {'patientId': 'seed', 'version': 0},
+      });
+
+      final totals = await repository.watchHospitalTotals().first;
+
+      expect(totals.byLocation, {'ward-a': 2, 'icu': 0});
+      expect(totals.byStatus, {
+        PatientStatus.admitted: 1,
+        PatientStatus.readyForDischarge: 1,
+      });
+      expect(totals.total, 2);
+    });
+
+    test('updates by itself after a transfer', () async {
+      await db.doc('stats/hospital').set({
+        'byLocation': {'ward-a': 1},
+        'byStatus': {'In Treatment': 1},
+      });
+      await patientRef().set(_patientDoc(version: 1));
+      await db.doc('users/nurse-uid-1').set({'displayName': 'Test Nurse'});
+      final seen = <Map<String, int>>[];
+      final subscription = repository.watchHospitalTotals().listen(
+        (totals) => seen.add(totals.byLocation),
+      );
+      await pumpEventQueue();
+
+      await repository.transferPatient(
+        patientId: 'HPT-TEST01',
+        toLocation: 'icu',
+        eventId: 'event-1',
+        expectedVersion: 1,
+      );
+      await pumpEventQueue();
+      await subscription.cancel();
+
+      expect(seen.last, {'ward-a': 0, 'icu': 1});
+    });
+
+    test('fails if the seed never wrote the totals', () async {
+      await db.doc('stats/hospital').delete();
+
+      await expectLater(
+        repository.watchHospitalTotals().first,
+        throwsStateError,
+      );
+    });
+
+    for (final (what, field, value) in [
+      ('a count that is not a whole number', 'byLocation', {'er': 'two'}),
+      ('an unknown status', 'byStatus', {'Asleep': 1}),
+      ('a missing map', 'byStatus', null),
+    ]) {
+      test('fails for $what instead of guessing', () async {
+        await db.doc('stats/hospital').set({
+          'byLocation': <String, int>{},
+          'byStatus': <String, int>{},
+          field: value,
+        });
+
+        await expectLater(
+          repository.watchHospitalTotals().first,
+          throwsFormatException,
+        );
+      });
+    }
   });
 
   test('patientProvider passes on Firestore changes as they happen', () async {

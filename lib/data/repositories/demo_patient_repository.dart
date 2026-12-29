@@ -2,6 +2,7 @@ import 'dart:async';
 
 import '../models/app_user.dart';
 import '../models/history_entry.dart';
+import '../models/hospital_totals.dart';
 import '../models/location.dart';
 import '../models/patient.dart';
 import 'patient_repository.dart';
@@ -62,6 +63,11 @@ class DemoPatientRepository implements PatientRepository {
 
   @override
   Stream<List<Location>> watchLocations() => Stream.value(_locations);
+
+  /// Counted from the demo patients: there is no `stats/hospital` here.
+  @override
+  Stream<HospitalTotals> watchHospitalTotals() =>
+      watchPatients().map(HospitalTotals.fromPatients);
 
   @override
   Stream<List<HistoryEntry>> watchHistory(String patientId) async* {

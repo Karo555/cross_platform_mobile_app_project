@@ -4,16 +4,21 @@ Permissions are enforced by the **backend**, in `firestore.rules`. The app also 
 
 ## Matrix (from the spec, Sec. 3.5)
 
-| Operation | Nurse | Doctor | No role / signed out |
-|---|---|---|---|
-| Read patients + history + locations | Yes | Yes | No |
-| Update location (transfer) | Yes | No | No |
-| Update status | No | Yes | No |
-| Create or delete patients | No | No | No |
-| Assign roles | No | No | No |
-| Edit/delete movement history | No | No | No |
+| Operation | Nurse | Doctor | Receptionist (#92) | No role / signed out |
+|---|---|---|---|---|
+| Read patients + history | Yes | Yes | No | No |
+| Read locations | Yes | Yes | Yes | No |
+| Read the hospital totals (`stats/hospital`) | Yes | Yes | Yes | No |
+| Update location (transfer) | Yes | No | No | No |
+| Update status | No | Yes | No | No |
+| Change the hospital totals directly | No | No | No | No |
+| Create or delete patients | No | No | No | No |
+| Assign roles | No | No | No | No |
+| Edit/delete movement history | No | No | No | No |
 
-The role is the `role` custom claim on the ID token (`nurse` or `doctor`). Only the trusted seed script (`tools/seed.py`, #10) sets it. Any other value counts as no role.
+The role is the `role` custom claim on the ID token (`nurse`, `doctor` or `receptionist`). Only the trusted seed script (`tools/seed.py`, #10) sets it. Any other value counts as no role.
+
+A receptionist sees only the dashboard: the numbers per department and per status, never a patient record. Firestore can only allow or block a whole document, not single fields like `condition`, so the numbers are kept in a separate document instead of being counted from the patients. In the app, the router sends a receptionist to the dashboard from every other screen.
 
 ## How the rules check it
 
@@ -51,6 +56,18 @@ The ID format is a placeholder (`HPT-` + 6 capital letters or digits) until #8 d
 
 The app side (the transaction that writes both) is `FirestorePatientRepository.transferPatient` (#22).
 
+## Hospital totals (#92)
+
+`stats/hospital` holds the patients per department and per status ([schema.md](schema.md#statshospital)). It uses the same pairing as the history entry:
+
+- **Patient side** (`updatesStats`): a transfer or status change is accepted only if the same write updates the totals, with `lastChange` = this patient and their new version.
+- **Totals side** (`isStatsUpdate`): an update is accepted only if the numbers move exactly as the patient named in `lastChange` moves in this write. The rules compare the patient before (`get`) and after (`getAfter`): the old department and status −1 and the new ones +1 if the patient is counted, nothing else. Discharged patients are not counted, so a discharge removes them, re-admitting adds them back, and moving a discharged patient changes no number.
+- **Never:** create, delete or replace the document, add other fields, or change a number without the matching patient change. Only the seed script writes the starting numbers.
+
+So nobody can fake the totals, and they can't drift away from the patients. The app adds and subtracts with `FieldValue.increment` (`statsUpdate` in `FirestorePatientRepository`), so it never has to read the totals, and two changes to different patients at the same moment don't conflict.
+
+One harmless gap: a nurse or doctor may write the totals document with no number changed (only `lastChange`). It changes nothing anyone sees, and blocking it would need another rule.
+
 ## Tests
 
-`firestore-tests/permissions.test.js` (#17), `validation.test.js` (#18) and `history.test.js` (#23) have an allowed case for each role and a **rejected** case for every forbidden operation in the matrix. Run them with `npm run test:emulator` in `firestore-tests/` (see README).
+`firestore-tests/permissions.test.js` (#17), `validation.test.js` (#18), `history.test.js` (#23) and `stats.test.js` (#92) have an allowed case for each role and a **rejected** case for every forbidden operation in the matrix. Every patient change in the tests also sends the correct totals update (`stats_helper.js`), so a write that should be rejected is rejected for the reason the test is about. `stats.test.js` checks both directions of that. Run them with `npm run test:emulator` in `firestore-tests/` (see README).

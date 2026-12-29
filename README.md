@@ -243,6 +243,7 @@ Test accounts (emulator only, password `test1234`):
 |---|---|
 | `nurse1@test.local`, `nurse2@test.local` | nurse |
 | `doctor1@test.local`, `doctor2@test.local` | doctor |
+| `receptionist1@test.local` | receptionist (only the dashboard, #92) |
 | `norole1@test.local` | none (should see "No access") |
 
 The emulator forgets everything when it stops, so run the script again after each restart.

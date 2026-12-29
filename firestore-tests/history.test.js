@@ -15,6 +15,9 @@ import {
   Timestamp, deleteDoc, doc, serverTimestamp, setDoc, updateDoc, writeBatch,
 } from 'firebase/firestore';
 
+import { addStats, seedStats } from './stats_helper.js';
+import { doctorStatusChange } from './transfer_helper.js';
+
 let env;
 
 const nurse = () => env.authenticatedContext('nurse1', { role: 'nurse' }).firestore();
@@ -43,12 +46,21 @@ const entry = (eventId, overrides = {}) => ({
   ...overrides,
 });
 
-// One atomic write: move the patient AND add the history entry.
-function transfer(db, { eventId = 'event-1', update = patientUpdate(), fields = {} } = {}) {
+// One atomic write: move the patient AND add the history entry, plus the
+// totals (#92). `from` is where the patient really is, for the totals.
+function transfer(db, { eventId = 'event-1', from = 'ward-a', update = patientUpdate(), fields = {} } = {}) {
   const batch = writeBatch(db);
   batch.update(doc(db, patient), { lastEventId: eventId, ...update });
   batch.set(doc(db, `${patient}/history/${eventId}`), entry(eventId, fields));
+  addStats(batch, db, patientId, { currentLocation: from, status: 'Admitted' },
+    { currentLocation: update.currentLocation, status: 'Admitted' }, update.version);
   return batch.commit();
+}
+
+// The totals for the hand-built batches below: ward-a -> icu, version 2.
+function addTransferStats(batch, db) {
+  addStats(batch, db, patientId, { currentLocation: 'ward-a', status: 'Admitted' },
+    { currentLocation: 'icu', status: 'Admitted' }, 2);
 }
 
 before(async () => {
@@ -68,6 +80,7 @@ beforeEach(async () => {
       patientId, name: 'Test Patient', currentLocation: 'ward-a', status: 'Admitted', version: 1,
     });
     await setDoc(doc(db, oldEntry), entry('old-event', { fromLocation: 'er', toLocation: 'ward-a' }));
+    await seedStats(db, [{ currentLocation: 'ward-a', status: 'Admitted' }]);
     await setDoc(doc(db, 'locations/icu'), { name: 'ICU' });
     await setDoc(doc(db, 'locations/ward-a'), { name: 'Ward A' });
     await setDoc(doc(db, 'users/nurse1'), { displayName: 'Nora Nurse', role: 'nurse' });
@@ -124,13 +137,14 @@ describe('entry fields must be honest', () => {
     batch.update(doc(db, patient), { lastEventId: 'event-1', ...patientUpdate() });
     const { updatedByName, ...withoutName } = entry('event-1');
     batch.set(doc(db, `${patient}/history/event-1`), withoutName);
+    addTransferStats(batch, db);
     await assertFails(batch.commit());
   });
 });
 
 describe('#22: a transfer needs its history entry', () => {
   test('moving a patient without a history entry is rejected', async () => {
-    await assertFails(updateDoc(doc(nurse(), patient), { lastEventId: 'event-1', ...patientUpdate() }));
+    await assertFails(doctorStatusChange(nurse(), patient, { lastEventId: 'event-1', ...patientUpdate() }));
   });
 
   test('lastEventId must name the entry written in the same transfer', async () => {
@@ -138,6 +152,7 @@ describe('#22: a transfer needs its history entry', () => {
     const batch = writeBatch(db);
     batch.update(doc(db, patient), { lastEventId: 'event-OTHER', ...patientUpdate() });
     batch.set(doc(db, `${patient}/history/event-1`), entry('event-1'));
+    addTransferStats(batch, db);
     await assertFails(batch.commit());
   });
 
@@ -146,6 +161,7 @@ describe('#22: a transfer needs its history entry', () => {
     const batch = writeBatch(db);
     batch.update(doc(db, patient), patientUpdate());
     batch.set(doc(db, `${patient}/history/event-1`), entry('event-1'));
+    addTransferStats(batch, db);
     await assertFails(batch.commit());
   });
 
@@ -153,6 +169,7 @@ describe('#22: a transfer needs its history entry', () => {
     await assertSucceeds(transfer(nurse()));
     // The patient is now in icu, version 2. Same eventId again, onwards:
     await assertFails(transfer(nurse(), {
+      from: 'icu',
       update: patientUpdate('ward-a', 3),
       fields: { fromLocation: 'icu', toLocation: 'ward-a' },
     }));
@@ -162,6 +179,7 @@ describe('#22: a transfer needs its history entry', () => {
     await assertSucceeds(transfer(nurse()));
     await assertSucceeds(transfer(nurse(), {
       eventId: 'event-2',
+      from: 'icu',
       update: patientUpdate('ward-a', 3),
       fields: { fromLocation: 'icu', toLocation: 'ward-a' },
     }));
@@ -175,6 +193,7 @@ describe('#22: a transfer needs its history entry', () => {
     batch.update(doc(db, patient), { lastEventId: 'event-a', ...patientUpdate() });
     batch.set(doc(db, `${patient}/history/event-a`), entry('event-a'));
     batch.set(doc(db, `${patient}/history/event-b`), entry('event-b'));
+    addTransferStats(batch, db);
     await assertFails(batch.commit());
   });
 });

@@ -46,6 +46,16 @@ void main() {
       expect(user.role, UserRole.doctor);
     });
 
+    test('reads the receptionist role (#92)', () {
+      final user = appUserFromToken(
+        uid: 'u2',
+        email: 'reception@example.com',
+        claims: {'role': 'receptionist'},
+      );
+
+      expect(user.role, UserRole.receptionist);
+    });
+
     test(
       'gives no role when the claim is missing, unknown or not a string',
       () {
@@ -54,6 +64,7 @@ void main() {
           {},
           {'role': 'admin'},
           {'role': 'Nurse'},
+          {'role': 'Receptionist'},
           {'role': 1},
         ]) {
           final user = appUserFromToken(

@@ -61,6 +61,33 @@ void _expectCount(String department, int count) {
 }
 
 void main() {
+  group('departmentCounts (#92)', () {
+    test('names the counts in the order of the locations, with zeros', () {
+      final rows = departmentCounts({'radiology': 2, 'er': 1}, testLocations);
+      expect(
+        [for (final (:location, :patients) in rows) (location.id, patients)],
+        [
+          for (final location in testLocations)
+            (
+              location.id,
+              switch (location.id) {
+                'radiology' => 2,
+                'er' => 1,
+                _ => 0,
+              },
+            ),
+        ],
+      );
+    });
+
+    test('adds an unknown location at the end under its ID', () {
+      final rows = departmentCounts({'mars': 3}, testLocations);
+      expect(rows.last.location.name, 'mars');
+      expect(rows.last.patients, 3);
+      expect(rows, hasLength(testLocations.length + 1));
+    });
+  });
+
   group('countPatientsByDepartment', () {
     Map<String, int> count(List<Patient> patients) => {
       for (final d in countPatientsByDepartment(patients, testLocations))

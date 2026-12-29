@@ -38,6 +38,9 @@ class PatientDetailsScreen extends ConsumerWidget {
           loaded == null ||
               locationList == null ||
               role == null ||
+              // Never here: the router keeps receptionists on the dashboard
+              // and the rules refuse them patient records (#92).
+              role == UserRole.receptionist ||
               patient.hasError ||
               locations.hasError
           ? null
@@ -291,6 +294,8 @@ class _ActionBar extends StatelessWidget {
     final (label, icon, onPressed) = switch (role) {
       UserRole.nurse => ('Transfer patient', Icons.swap_horiz, _transfer),
       UserRole.doctor => ('Change status', Icons.edit_note, _changeStatus),
+      // Not built for them, see the screen's bottomNavigationBar.
+      UserRole.receptionist => throw StateError('A receptionist has no action'),
     };
 
     return SafeArea(

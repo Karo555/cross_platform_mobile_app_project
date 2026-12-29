@@ -10,6 +10,8 @@ rules_version = '2';
 // #23: history entries only together with a transfer; never edited/deleted.
 // #22: a transfer without its history entry is rejected (lastEventId).
 // #35: every change raises the version by exactly one (docs/concurrency.md).
+// #92: receptionists read only the totals in stats/hospital, which every
+//      patient change must update in the same write.
 // Tests: firestore-tests/.
 //
 // Anything not matched below is denied, because Firestore denies by default.
@@ -141,13 +143,82 @@ service cloud.firestore {
           && entry.updatedByName == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.displayName;
     }
 
+    // --- #92 hospital totals ----------------------------------------------
+
+    // stats/hospital holds the numbers the dashboard shows, so receptionists
+    // can see them without reading patient records:
+    //   byLocation: { er: 3, ... }        patients who are not discharged
+    //   byStatus:   { Admitted: 5, ... }  the same patients, per status
+    //   lastChange: { patientId, version } the patient change it matches
+    // The seed script writes the starting numbers. After that, they change
+    // only together with a patient, in the same write, like a history entry.
+    function statsPath() {
+      return /databases/$(database)/documents/stats/hospital;
+    }
+
+    // Patient side: this change must update the totals in the same write,
+    // with lastChange naming this patient and its new version.
+    function updatesStats(patientId) {
+      return getAfter(statsPath()).data.lastChange
+          == {'patientId': patientId, 'version': request.resource.data.version};
+    }
+
+    // Discharged patients are not counted anywhere.
+    function isCounted(patient) {
+      return patient.status != 'Discharged';
+    }
+
+    // How much the count for `key` must change: +1 if the patient is counted
+    // there after the write, -1 if it was counted there before. A key that
+    // is both (a status change inside one department) changes by 0.
+    function delta(key, beforeKey, afterKey, before, after) {
+      return (key == afterKey && isCounted(after) ? 1 : 0)
+           - (key == beforeKey && isCounted(before) ? 1 : 0);
+    }
+
+    // One map of totals (byLocation or byStatus) changes exactly as the
+    // patient did: only the old and new key may change, each by its delta.
+    // A missing key counts as 0.
+    function shiftsBy(field, beforeKey, afterKey, before, after) {
+      let was = resource.data[field];
+      let now = request.resource.data[field];
+      return now.diff(was).affectedKeys().hasOnly([beforeKey, afterKey])
+          && now.get(beforeKey, 0) == was.get(beforeKey, 0)
+               + delta(beforeKey, beforeKey, afterKey, before, after)
+          && now.get(afterKey, 0) == was.get(afterKey, 0)
+               + delta(afterKey, beforeKey, afterKey, before, after);
+    }
+
+    // Stats side: the numbers move exactly as the patient named in
+    // lastChange moves in this write. Its new version must be in lastChange,
+    // so the same change can't be counted twice. If that patient is not
+    // changed in this write, before == after and no number may change.
+    function isStatsUpdate() {
+      let change = request.resource.data.lastChange;
+      let before = get(patientPath(change.patientId)).data;
+      let after = getAfter(patientPath(change.patientId)).data;
+      return isStaff()
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['byLocation', 'byStatus', 'lastChange'])
+          && change.keys().hasOnly(['patientId', 'version'])
+          && change.version == after.version
+          && shiftsBy('byLocation', before.currentLocation, after.currentLocation, before, after)
+          && shiftsBy('byStatus', before.status, after.status, before, after);
+    }
+
+    match /stats/hospital {
+      allow read: if isStaff() || hasRole('receptionist');
+      allow update: if isStatsUpdate();
+    }
+
     match /patients/{patientId} {
       allow read: if isStaff();
 
       // Only updates of existing patients. Creating and deleting patients is
       // left to the seed script, so `create` and `delete` stay denied.
       allow update: if isValidPatientId(patientId)
-                    && (isNurseTransfer(patientId) || isDoctorStatusChange());
+                    && (isNurseTransfer(patientId) || isDoctorStatusChange())
+                    && updatesStats(patientId);
 
       // #23: one entry per transfer. A nurse may only CREATE one, and only in
       // the same atomic write that transfers this patient (#22 does that
@@ -159,8 +230,9 @@ service cloud.firestore {
       }
     }
 
+    // Receptionists too (#92): the dashboard shows department names.
     match /locations/{locationId} {
-      allow read: if isStaff();
+      allow read: if isStaff() || hasRole('receptionist');
     }
 
     // Each user may read only their own profile. Nobody may write it, so no

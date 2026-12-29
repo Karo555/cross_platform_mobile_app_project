@@ -13,7 +13,8 @@ import {
   collection, deleteField, doc, getDoc, getDocs, runTransaction, serverTimestamp, setDoc, updateDoc,
 } from 'firebase/firestore';
 
-import { nurseTransfer } from './transfer_helper.js';
+import { addStats, seedStats } from './stats_helper.js';
+import { doctorStatusChange, nurseTransfer } from './transfer_helper.js';
 
 let env;
 
@@ -42,6 +43,7 @@ beforeEach(async () => {
       patientId: 'HPT-000001', name: 'Test Patient', currentLocation: 'ward-a', status: 'Admitted', version: 5,
     });
     for (const id of ['ward-a', 'icu', 'er']) await setDoc(doc(db, `locations/${id}`), { name: id });
+    await seedStats(db, [{ currentLocation: 'ward-a', status: 'Admitted' }]);
     await setDoc(doc(db, 'users/nurse1'), { displayName: 'Nora Nurse', role: 'nurse' });
     await setDoc(doc(db, 'users/nurse2'), { displayName: 'Ned Nurse', role: 'nurse' });
   });
@@ -49,7 +51,7 @@ beforeEach(async () => {
 
 describe('every change raises the version by exactly one', () => {
   test('doctor: next version is accepted', async () => {
-    await assertSucceeds(updateDoc(doc(as('doctor1', 'doctor'), patient), statusChange(6)));
+    await assertSucceeds(doctorStatusChange(as('doctor1', 'doctor'), patient, statusChange(6)));
   });
 
   test('nurse: next version is accepted', async () => {
@@ -64,7 +66,7 @@ describe('every change raises the version by exactly one', () => {
     ['no version', deleteField()],
   ]) {
     test(`doctor: ${what} is rejected`, async () => {
-      await assertFails(updateDoc(doc(as('doctor1', 'doctor'), patient), statusChange(version)));
+      await assertFails(doctorStatusChange(as('doctor1', 'doctor'), patient, statusChange(version)));
     });
     test(`nurse: ${what} is rejected`, async () => {
       await assertFails(nurseTransfer(as('nurse1', 'nurse'), patient, { version }));
@@ -73,7 +75,7 @@ describe('every change raises the version by exactly one', () => {
 
   test('doctor: leaving the version unchanged is rejected', async () => {
     const { version, ...withoutVersion } = statusChange(6);
-    await assertFails(updateDoc(doc(as('doctor1', 'doctor'), patient), withoutVersion));
+    await assertFails(doctorStatusChange(as('doctor1', 'doctor'), patient, withoutVersion));
   });
 
   // The JavaScript SDK always sends 6.0 as the whole number 6, so this test
@@ -128,6 +130,23 @@ async function restStatusChange(version) {
           update: { name, fields: { status: { stringValue: 'In Treatment' }, version } },
           updateMask: { fieldPaths: ['status', 'version'] },
           updateTransforms: [{ fieldPath: 'lastUpdated', setToServerValue: 'REQUEST_TIME' }],
+        }, {
+          // The totals (#92): Admitted -1, In Treatment +1, in the same commit.
+          update: {
+            name: 'projects/demo-rules-test/databases/(default)/documents/stats/hospital',
+            fields: {
+              lastChange: {
+                mapValue: {
+                  fields: { patientId: { stringValue: 'HPT-000001' }, version },
+                },
+              },
+            },
+          },
+          updateMask: { fieldPaths: ['lastChange'] },
+          updateTransforms: [
+            { fieldPath: 'byStatus.Admitted', increment: { integerValue: '-1' } },
+            { fieldPath: 'byStatus.`In Treatment`', increment: { integerValue: '1' } },
+          ],
         }],
       }),
     },
@@ -189,6 +208,8 @@ describe('two devices at the same moment', () => {
       version: 6,
       lastEventId: eventId,
     });
+    addStats(tx, db, 'HPT-000001', { currentLocation: data.currentLocation, status: data.status },
+      { currentLocation: to, status: data.status }, 6);
     tx.set(doc(db, `${patient}/history/${eventId}`), {
       eventId,
       patientId: 'HPT-000001',
@@ -235,7 +256,10 @@ describe('two devices at the same moment', () => {
     const doctorDb = as('doctor1', 'doctor');
     const results = await Promise.allSettled([
       transfer(as('nurse1', 'nurse'), meet, { uid: 'nurse1', name: 'Nora Nurse', to: 'icu' }),
-      run(doctorDb, meet, (tx) => tx.update(doc(doctorDb, patient), statusChange(6))),
+      run(doctorDb, meet, (tx, data) => {
+        tx.update(doc(doctorDb, patient), statusChange(6));
+        addStats(tx, doctorDb, 'HPT-000001', data, { ...data, status: 'In Treatment' }, 6);
+      }),
     ]);
     onlyOne(results);
 
