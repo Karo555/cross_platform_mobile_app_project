@@ -61,6 +61,8 @@ void main() {
     final token = await FirebaseAuth.instance.currentUser!.getIdTokenResult();
     expect(token.claims?['role'], 'nurse');
 
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await pumpUntilFound(tester, find.byTooltip('Sign out'));
     await tester.tap(find.byTooltip('Sign out'));
     await pumpUntilFound(tester, find.byType(LoginScreen));
     expect(FirebaseAuth.instance.currentUser, isNull);

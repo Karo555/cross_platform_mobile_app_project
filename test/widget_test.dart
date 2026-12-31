@@ -46,6 +46,8 @@ void main() {
 
     expect(find.byType(PatientListScreen), findsOneWidget);
 
+    await tester.tap(find.byTooltip('Open navigation menu'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Sign out'));
     await tester.pumpAndSettle();
 

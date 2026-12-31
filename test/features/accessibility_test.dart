@@ -14,7 +14,6 @@ import 'package:patient_tracker/data/repositories/patient_repository.dart';
 import 'package:patient_tracker/features/auth/screens/login_screen.dart';
 import 'package:patient_tracker/features/auth/screens/no_access_screen.dart';
 import 'package:patient_tracker/features/patients/screens/dashboard_screen.dart';
-import 'package:patient_tracker/features/patients/screens/departments_screen.dart';
 import 'package:patient_tracker/features/patients/screens/history_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_details_screen.dart';
 import 'package:patient_tracker/features/patients/screens/patient_list_screen.dart';
@@ -268,25 +267,17 @@ final _screens = <_Screen>[
     name: 'dashboard',
     open: (tester) async {
       await _pumpApp(tester);
-      await _tap(tester, find.byTooltip('Dashboard'));
-      expect(find.byType(DashboardScreen), findsOneWidget);
+      await _tap(tester, find.byTooltip('Open navigation menu'));
+      expect(find.byType(DashboardBody), findsOneWidget);
     },
   ),
   (
     name: 'dashboard while offline',
     open: (tester) async {
       await _pumpApp(tester, online: false);
-      await _tap(tester, find.byTooltip('Dashboard'));
-      expect(find.byType(DashboardScreen), findsOneWidget);
+      await _tap(tester, find.byTooltip('Open navigation menu'));
+      expect(find.byType(DashboardBody), findsOneWidget);
       expect(find.byIcon(Icons.cloud_off_outlined), findsOneWidget);
-    },
-  ),
-  (
-    name: 'departments',
-    open: (tester) async {
-      await _pumpApp(tester);
-      await _tap(tester, find.byTooltip('Departments'));
-      expect(find.byType(DepartmentsScreen), findsOneWidget);
     },
   ),
   (

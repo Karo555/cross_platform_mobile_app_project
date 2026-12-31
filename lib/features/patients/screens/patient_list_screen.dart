@@ -1,12 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
-
 import '../../../core/widgets/state_views.dart';
 import '../../../data/repositories/auth_repository.dart';
 import '../../../data/repositories/patient_repository.dart';
 import '../providers.dart';
 import '../widgets/patient_tile.dart';
+import 'dashboard_screen.dart';
 
 /// The start screen: every patient with their status and last recorded
 /// location. Changes appear by themselves, without a manual refresh (#26).
@@ -15,26 +15,80 @@ class PatientListScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final user = ref.watch(authStateProvider).value;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Patients'),
-        actions: [
-          IconButton(
-            tooltip: 'Dashboard',
-            icon: const Icon(Icons.dashboard_outlined),
-            onPressed: () => context.push('/dashboard'),
+      ),
+      drawer: Drawer(
+        child: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'St Mary Hospital',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                    Text(
+                      'Edinburgh',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              const Expanded(child: DashboardBody()),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.account_circle),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            user?.email.isNotEmpty == true
+                                ? user!.email
+                                : 'Unknown user',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          if (user?.role != null)
+                            Text(
+                              user!.role!.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Sign out',
+                      icon: const Icon(Icons.logout),
+                      onPressed: () =>
+                          ref.read(authRepositoryProvider).signOut(),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: 'Departments',
-            icon: const Icon(Icons.local_hospital_outlined),
-            onPressed: () => context.push('/departments'),
-          ),
-          IconButton(
-            tooltip: 'Sign out',
-            icon: const Icon(Icons.logout),
-            onPressed: () => ref.read(authRepositoryProvider).signOut(),
-          ),
-        ],
+        ),
       ),
       body: SafeArea(child: _buildBody(context, ref)),
     );

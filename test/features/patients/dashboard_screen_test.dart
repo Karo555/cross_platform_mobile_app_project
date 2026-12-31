@@ -56,9 +56,9 @@ Future<void> _openDashboard(
   }
 
   await wait();
-  await tester.tap(find.byTooltip('Dashboard'));
+  await tester.tap(find.byTooltip('Open navigation menu'));
   await wait();
-  expect(find.byType(DashboardScreen), findsOneWidget);
+  expect(find.byType(DashboardBody), findsOneWidget);
 }
 
 /// The number on the headline card called [label].
@@ -97,8 +97,7 @@ void main() {
         'patients', (tester) async {
       await _openDashboard(tester, hospital(), user: user);
 
-      _expectCard('Patients in the hospital', 4);
-      _expectCard('Ready for Discharge', 1);
+      _expectCard('Total patients', 4);
       expect(_rows(tester), {
         'Admitted': 1,
         'In Treatment': 2,
@@ -124,7 +123,7 @@ void main() {
       expectedVersion: 1,
     );
     await tester.pumpAndSettle();
-    _expectCard('Patients in the hospital', 4);
+    _expectCard('Total patients', 4);
     expect(_rows(tester)['Radiology'], 1);
     expect(_rows(tester)['Emergency'], 1);
 
@@ -134,8 +133,7 @@ void main() {
       expectedVersion: 2,
     );
     await tester.pumpAndSettle();
-    _expectCard('Patients in the hospital', 3);
-    _expectCard('Ready for Discharge', 0);
+    _expectCard('Total patients', 3);
     expect(_rows(tester)['Emergency'], 0);
   });
 
@@ -147,7 +145,7 @@ void main() {
 
     repository.gate!.complete();
     await tester.pumpAndSettle();
-    _expectCard('Patients in the hospital', 4);
+    _expectCard('Total patients', 4);
   });
 
   testWidgets('shows an empty state when everyone is discharged', (
@@ -173,11 +171,16 @@ void main() {
     expect(find.text('Could not load the dashboard.'), findsOneWidget);
 
     repository.failOnListen = false;
-    await tester.tap(find.text('Try again'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(DashboardBody),
+        matching: find.text('Try again'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.byType(ErrorState), findsNothing);
-    _expectCard('Patients in the hospital', 4);
+    _expectCard('Total patients', 4);
   });
 
   testWidgets('a card is read out as one item', (tester) async {
@@ -186,10 +189,10 @@ void main() {
 
     expect(
       tester
-          .getSemantics(find.text('Patients in the hospital'))
+          .getSemantics(find.text('Total patients'))
           .getSemanticsData()
           .label,
-      'Patients in the hospital\n4',
+      'Total patients\n4',
     );
     handle.dispose();
   });
