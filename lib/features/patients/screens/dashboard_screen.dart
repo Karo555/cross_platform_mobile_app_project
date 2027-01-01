@@ -8,24 +8,18 @@ import '../../../data/repositories/patient_repository.dart';
 import '../department_counts.dart';
 import '../providers.dart';
 import '../widgets/count_tile.dart';
+import '../widgets/status_badge.dart';
 
 /// Overview of the whole hospital (#88), for nurses and doctors.
 ///
 /// Counted from the same live patient list as the start screen, so it needs
 /// read access to patient records. Discharged patients are not counted
 /// anywhere, so the statuses and the departments both add up to the total.
-class DashboardScreen extends ConsumerWidget {
-  const DashboardScreen({super.key});
+class DashboardBody extends ConsumerWidget {
+  const DashboardBody({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Dashboard')),
-      body: SafeArea(child: _buildBody(ref)),
-    );
-  }
-
-  Widget _buildBody(WidgetRef ref) {
     final patients = ref.watch(patientsProvider);
     final locations = ref.watch(locationsProvider);
 
@@ -80,24 +74,35 @@ class _Metrics extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 16),
       children: [
         _MetricCard(
-          label: 'Patients in the hospital',
+          label: 'Total patients',
           value: patients.length,
           icon: Icons.people_outline,
           background: colors.primaryContainer,
           foreground: colors.onPrimaryContainer,
         ),
-        const SizedBox(height: 12),
-        _MetricCard(
-          label: PatientStatus.readyForDischarge.value,
-          value: _count(PatientStatus.readyForDischarge),
-          icon: Icons.task_alt,
-          background: colors.tertiaryContainer,
-          foreground: colors.onTertiaryContainer,
-        ),
         const _SectionTitle('By status'),
         for (final status in PatientStatus.values)
           if (status != PatientStatus.discharged)
-            CountTile(label: status.value, patients: _count(status)),
+            () {
+              final (icon, background, foreground) = statusStyle(
+                status,
+                colors,
+              );
+              return CountTile(
+                label: status.value,
+                patients: _count(status),
+                leading: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: background,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(6),
+                    child: Icon(icon, size: 18, color: foreground),
+                  ),
+                ),
+              );
+            }(),
         const _SectionTitle('By department'),
         for (final (:location, :patients) in countPatientsByDepartment(
           patients,
@@ -149,7 +154,7 @@ class _MetricCard extends StatelessWidget {
               const SizedBox(width: 16),
               Text(
                 '$value',
-                style: text.headlineMedium?.copyWith(color: foreground),
+                style: text.titleLarge?.copyWith(color: foreground),
               ),
             ],
           ),
